@@ -6,6 +6,22 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val signingStoreFilePath = System.getenv("ARENAAI_SIGNING_KEYSTORE_PATH")
+val signingStorePassword = System.getenv("ARENAAI_SIGNING_STORE_PASSWORD")
+val signingKeyAlias = System.getenv("ARENAAI_SIGNING_KEY_ALIAS")
+val signingKeyPassword = System.getenv("ARENAAI_SIGNING_KEY_PASSWORD")
+val signingEnvironment = listOf(
+    signingStoreFilePath,
+    signingStorePassword,
+    signingKeyAlias,
+    signingKeyPassword,
+)
+val stableSigningEnabled = signingEnvironment.all { !it.isNullOrBlank() }
+require(stableSigningEnabled || signingEnvironment.all { it.isNullOrBlank() }) {
+    "Set all ARENAAI_SIGNING_* environment variables, or leave all of them unset."
+}
+val appVersionCode = providers.gradleProperty("appVersionCode").orElse("5").get().toInt()
+
 android {
     namespace = "ai.arena.app"
     compileSdk = 35
@@ -14,7 +30,7 @@ android {
         applicationId = "ai.arena.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
+        versionCode = appVersionCode
         versionName = "1.3.1"
 
         vectorDrawables {
@@ -22,10 +38,23 @@ android {
         }
     }
 
+    signingConfigs {
+        if (stableSigningEnabled) {
+            create("github") {
+                storeFile = file(requireNotNull(signingStoreFilePath))
+                storeType = "JKS"
+                storePassword = requireNotNull(signingStorePassword)
+                keyAlias = requireNotNull(signingKeyAlias)
+                keyPassword = requireNotNull(signingKeyPassword)
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (stableSigningEnabled) signingConfig = signingConfigs.getByName("github")
         }
         release {
             isMinifyEnabled = true

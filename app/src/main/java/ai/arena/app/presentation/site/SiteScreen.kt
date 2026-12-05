@@ -110,6 +110,7 @@ fun SiteRoute(
     val diagnostics by siteViewModel.diagnostics.collectAsStateWithLifecycle()
     val drawerUi by drawerViewModel.ui.collectAsStateWithLifecycle()
     val notebooks by notebooksViewModel.notebooks.collectAsStateWithLifecycle()
+    val canRenameActiveChat = isArenaChatPage(ui.url) && ui.chatTitle.isNotBlank()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -264,9 +265,14 @@ fun SiteRoute(
             ) {
                 SiteTopBar(
                     title = ui.chatTitle,
+                    titleClickable = canRenameActiveChat,
+                    workspaceAvailable = ui.workspaceAvailable || isArenaAgentPage(ui.url),
                     drawerOpen = drawerState.isOpen,
                     // Основная кнопка меню — меню сайта; меню приложения — справа, в той же строке.
                     onMenu = { siteViewModel.openSiteMenu { scope.launch { drawerState.open() } } },
+                    onTitleClick = siteViewModel::openChatRename,
+                    onOpenWorkspace = siteViewModel::openWorkspace,
+                    onRefresh = siteViewModel::reload,
                     onNewChat = siteViewModel::newChat,
                     onAppMenu = { appMenuExpanded = true },
                 )
@@ -610,6 +616,16 @@ private fun PopupOverlay(view: WebView, onClose: () -> Unit) {
                 .imePadding(),
         )
     }
+}
+
+private fun isArenaChatPage(url: String): Boolean {
+    val path = SiteRoutes.pathOf(url)
+    return path == "/chat" || path.startsWith("/chat/") || isArenaAgentPage(url)
+}
+
+private fun isArenaAgentPage(url: String): Boolean {
+    val path = SiteRoutes.pathOf(url)
+    return path == "/agent" || path.startsWith("/agent/")
 }
 
 @Composable

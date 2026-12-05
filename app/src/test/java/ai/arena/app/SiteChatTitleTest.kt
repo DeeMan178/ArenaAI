@@ -24,6 +24,26 @@ class SiteChatTitleTest {
     }
 
     @Test
+    fun `native header forwards rename workspace and reload actions`() {
+        val script = File("src/main/assets/arena_chat_title.js").readText()
+        val viewModel = File("src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt").readText()
+        val screen = File("src/main/java/ai/arena/app/presentation/site/SiteScreen.kt").readText()
+        val topBar = File("src/main/java/ai/arena/app/presentation/site/SiteTopBar.kt").readText()
+
+        assertTrue(script.contains("openRename: openRename"))
+        assertTrue(script.contains("openWorkspace: openWorkspace"))
+        assertTrue(script.contains("setWorkspaceAvailable"))
+        assertTrue(viewModel.contains("fun openChatRename()"))
+        assertTrue(viewModel.contains("fun openWorkspace()"))
+        assertTrue(screen.contains("onTitleClick = siteViewModel::openChatRename"))
+        assertTrue(screen.contains("onOpenWorkspace = siteViewModel::openWorkspace"))
+        assertTrue(screen.contains("onRefresh = siteViewModel::reload"))
+        assertTrue(topBar.contains("Переименовать чат: \$title"))
+        assertTrue(topBar.contains("Рабочая область Arena, файлы"))
+        assertTrue(topBar.contains("Обновить страницу"))
+    }
+
+    @Test
     fun `app menu no longer contains website actions`() {
         val menu = File("src/main/java/ai/arena/app/presentation/site/AppMenu.kt").readText()
 

@@ -2,6 +2,7 @@ package ai.arena.app.presentation.site
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,14 +35,19 @@ import ai.arena.app.presentation.theme.TextPrimary
 import ai.arena.app.presentation.theme.TextSecondary
 
 /**
- * Верхняя панель экрана сайта — одна строка: меню сайта (основное, слева, как в Gemini),
- * название чата, «новый чат» и меню Arena AI справа. Панель низкая: место отдаётся чату.
+ * Верхняя панель сайта: меню, кликабельное название чата, кнопки файловой области/обновления,
+ * создание нового чата и меню приложения. Панель низкая: место отдаётся чату.
  */
 @Composable
 internal fun SiteTopBar(
     title: String,
+    titleClickable: Boolean,
+    workspaceAvailable: Boolean,
     drawerOpen: Boolean,
     onMenu: () -> Unit,
+    onTitleClick: () -> Unit,
+    onOpenWorkspace: () -> Unit,
+    onRefresh: () -> Unit,
     onNewChat: () -> Unit,
     onAppMenu: () -> Unit,
 ) {
@@ -55,16 +66,55 @@ internal fun SiteTopBar(
         ) {
             SiteMenuGlyph()
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Row(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp),
-        )
+                .padding(horizontal = 8.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = titleClickable, onClick = onTitleClick)
+                .semantics {
+                    contentDescription = if (titleClickable) "Переименовать чат: $title" else title
+                }
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (titleClickable) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier
+                        .padding(start = 4.dp)
+                        .size(15.dp),
+                )
+            }
+        }
+        if (workspaceAvailable) {
+            SiteBarButton(label = "Рабочая область Arena, файлы", onClick = onOpenWorkspace) {
+                Icon(
+                    imageVector = Icons.Outlined.Folder,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        SiteBarButton(label = "Обновить страницу", onClick = onRefresh) {
+            Icon(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         SiteBarButton(label = "Новый чат", onClick = onNewChat) {
             PlusGlyph(color = TextPrimary)
         }

@@ -10,6 +10,7 @@
   var headerObserver = null;
   var rootObserver = null;
   var lastTitle = null;
+  var lastWorkspaceAvailable = null;
   var scheduled = false;
 
   function hideDuplicateHeader() {
@@ -43,9 +44,8 @@
     return text.length <= 120 ? text : '';
   }
 
-  function titleFromHeader() {
-    var header = document.querySelector('div.grid.min-h-14');
-    if (!header) return '';
+  function findTitleCandidate(header) {
+    if (!header) return null;
 
     var selector = '[data-chat-title], [data-perf-target*="title"], h1, h2, h3, [role="heading"], ' +
       '[class*="title"], [class*="truncate"], span, p, button, a, div';
@@ -69,21 +69,103 @@
       if (element.children.length === 0) score += 50;
       if (element.matches('button, a')) score -= 10;
       if (element.hasAttribute('data-arena-role')) score -= 100;
-      candidates.push({ text: text, score: score });
+      candidates.push({ element: element, text: text, score: score });
     }
 
     candidates.sort(function (a, b) {
       return b.score - a.score || a.text.length - b.text.length;
     });
-    return candidates.length ? candidates[0].text : '';
+    return candidates.length ? candidates[0] : null;
   }
+
+  function titleFromHeader() {
+    var candidate = findTitleCandidate(document.querySelector('div.grid.min-h-14'));
+    return candidate ? candidate.text : '';
+  }
+
+  function workspaceControl(header) {
+    if (!header) return null;
+    var controls = header.querySelectorAll('button, [role="button"], a, [data-perf-target]');
+    var pattern = /\b(workspace|work\s+space|sandbox|explorer|artifacts?|folder|files?|file\s+(browser|panel|explorer))\b|рабоч(?:ая|ую|ей)\s+област|песочниц|папк|файл/i;
+    var best = null;
+    var bestScore = 0;
+
+    for (var i = 0; i < controls.length; i++) {
+      var control = controls[i];
+      var iconLabels = Array.prototype.map.call(control.querySelectorAll('svg'), function (svg) {
+        return [svg.getAttribute('aria-label'), svg.getAttribute('class'), svg.getAttribute('data-lucide')].join(' ');
+      }).join(' ');
+      var label = [
+        control.getAttribute('aria-label'),
+        control.getAttribute('title'),
+        control.getAttribute('data-testid'),
+        control.getAttribute('data-perf-target'),
+        control.innerText || control.textContent,
+        String(control.className || ''),
+        iconLabels
+      ].join(' ').replace(/[_-]+/g, ' ').toLowerCase();
+      if (!pattern.test(label)) continue;
+      if (/add|upload|attach|choose|browse|select|загруз|добав|прикреп|выбер|влож/i.test(label) &&
+          !/workspace|sandbox|artifact|рабоч|песочниц/i.test(label)) continue;
+
+      var score = 10;
+      if (/\b(workspace|work\s+space|sandbox)\b|рабоч(?:ая|ую|ей)\s+област|песочниц/i.test(label)) score += 100;
+      if (/\b(explorer|artifacts?)\b/i.test(label)) score += 50;
+      if (/\b(folder|files?)\b|папк|файл/i.test(label)) score += 30;
+      if (control.matches('button, [role="button"]')) score += 20;
+      if (score > bestScore) {
+        best = control;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  function findWorkspaceControl() {
+    var header = document.querySelector('div.grid.min-h-14');
+    return workspaceControl(header) || workspaceControl(document);
+  }
+
+  function isAgentPage() {
+    var path = (location.pathname || '').replace(/\/+$/g, '') || '/';
+    return path === '/agent' || path.indexOf('/agent/') === 0;
+  }
+
+  function openRename() {
+    var candidate = findTitleCandidate(document.querySelector('div.grid.min-h-14'));
+    if (!candidate) return false;
+    var target = candidate.element.closest('button, [role="button"], a, [tabindex]') || candidate.element;
+    if (typeof target.click !== 'function') return false;
+    target.click();
+    return true;
+  }
+
+  function openWorkspace() {
+    var control = findWorkspaceControl();
+    if (!control || typeof control.click !== 'function') return false;
+    control.click();
+    return true;
+  }
+
+  window.__arenaNativeChatHeaderActions = {
+    openRename: openRename,
+    openWorkspace: openWorkspace
+  };
 
   function readTitle() {
     hideDuplicateHeader();
+    var bridge = window.ArenaAndroid;
+    if (bridge && typeof bridge.setWorkspaceAvailable === 'function') {
+      var header = document.querySelector('div.grid.min-h-14');
+      var workspaceAvailable = !!workspaceControl(header) || isAgentPage();
+      if (workspaceAvailable !== lastWorkspaceAvailable) {
+        lastWorkspaceAvailable = workspaceAvailable;
+        bridge.setWorkspaceAvailable(workspaceAvailable);
+      }
+    }
+
     var title = normalize(titleFromHeader() || document.title);
     if (title === lastTitle) return;
-
-    var bridge = window.ArenaAndroid;
     if (!bridge || typeof bridge.setChatTitle !== 'function') return;
     lastTitle = title;
     bridge.setChatTitle(title);

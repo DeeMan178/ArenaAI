@@ -74,6 +74,8 @@ data class SiteUiState(
     val progress: Int = 0,
     val error: Boolean = false,
     val canGoBack: Boolean = false,
+    /** В шапке текущей страницы есть кнопка рабочей области Arena. */
+    val workspaceAvailable: Boolean = false,
     /** Google отказал во входе из встроенного браузера. */
     val googleBlocked: Boolean = false,
     val notice: String? = null,
@@ -186,7 +188,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     // ---------- Действия экрана ----------
 
     fun open(url: String) {
-        _ui.update { it.copy(url = url, chatTitle = defaultChatTitle(url)) }
+        _ui.update { it.copy(url = url, chatTitle = defaultChatTitle(url), workspaceAvailable = false) }
         val view = webView ?: return
         if (loaded) view.loadUrl(url)
     }
@@ -211,6 +213,16 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     fun reload() {
         _ui.update { it.copy(error = false, loading = true) }
         webView?.reload()
+    }
+
+    /** Открывает штатное действие переименования активного чата на сайте Arena. */
+    fun openChatRename() {
+        runHeaderAction("openRename", "Не удалось открыть переименование чата Arena")
+    }
+
+    /** Открывает штатную рабочую область Arena с файлами, если она доступна на странице. */
+    fun openWorkspace() {
+        runHeaderAction("openWorkspace", "Рабочая область Arena на этой странице не найдена")
     }
 
     fun goBack() {
@@ -254,7 +266,12 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             }
         }
         _ui.update {
-            it.copy(url = SiteRoutes.CHAT, canGoBack = false, notice = "Вы вышли из аккаунта на сайте")
+            it.copy(
+                url = SiteRoutes.CHAT,
+                canGoBack = false,
+                workspaceAvailable = false,
+                notice = "Вы вышли из аккаунта на сайте",
+            )
         }
     }
 
@@ -360,6 +377,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                 it.copy(
                     url = url,
                     chatTitle = defaultChatTitle(url),
+                    workspaceAvailable = false,
                     loading = true,
                     progress = 0,
                     error = false,
@@ -410,6 +428,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                 it.copy(
                     url = url,
                     chatTitle = if (it.url == url) it.chatTitle else defaultChatTitle(url),
+                    workspaceAvailable = if (it.url == url) it.workspaceAvailable else false,
                     canGoBack = view.canGoBack(),
                 )
             }
@@ -540,10 +559,36 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                     ::notify,
                     ::recordDiagnostic,
                     ::setChatTitle,
+                    ::setWorkspaceAvailable,
                 ).also { androidBridge = it }
             view.addJavascriptInterface(bridge, BRIDGE_NAME)
         } else {
             view.removeJavascriptInterface(BRIDGE_NAME)
+        }
+    }
+
+    private fun runHeaderAction(action: String, unavailableMessage: String) {
+        val view = webView
+        if (view == null) {
+            notify(unavailableMessage)
+            return
+        }
+        val quotedAction = JSONObject.quote(action)
+        val script = """
+            (function () {
+              var actions = window.__arenaNativeChatHeaderActions;
+              if (!actions || typeof actions[$quotedAction] !== 'function') return false;
+              return !!actions[$quotedAction]();
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(script) { result ->
+            if (result?.trim() != "true") notify(unavailableMessage)
+        }
+    }
+
+    private fun setWorkspaceAvailable(available: Boolean) {
+        _ui.update { state ->
+            if (state.workspaceAvailable == available) state else state.copy(workspaceAvailable = available)
         }
     }
 
@@ -786,6 +831,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         private val onMessage: (String) -> Unit,
         private val onDiagnostic: (String, String) -> Unit,
         private val onChatTitle: (String) -> Unit,
+        private val onWorkspaceAvailable: (Boolean) -> Unit,
     ) {
         private var name = "arena-file"
         private var mime = "application/octet-stream"
@@ -843,6 +889,10 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         /** Заголовок открытого чата для нативной верхней панели. */
         @JavascriptInterface
         fun setChatTitle(title: String) = onChatTitle(title)
+
+        /** Показывать кнопку рабочей области только там, где её предоставляет сайт. */
+        @JavascriptInterface
+        fun setWorkspaceAvailable(available: Boolean) = onWorkspaceAvailable(available)
 
         private fun fail() {
             reset()
