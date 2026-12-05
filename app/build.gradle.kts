@@ -7,19 +7,7 @@ plugins {
 }
 
 val signingStoreFilePath = System.getenv("ARENAAI_SIGNING_KEYSTORE_PATH")
-val signingStorePassword = System.getenv("ARENAAI_SIGNING_STORE_PASSWORD")
-val signingKeyAlias = System.getenv("ARENAAI_SIGNING_KEY_ALIAS")
-val signingKeyPassword = System.getenv("ARENAAI_SIGNING_KEY_PASSWORD")
-val signingEnvironment = listOf(
-    signingStoreFilePath,
-    signingStorePassword,
-    signingKeyAlias,
-    signingKeyPassword,
-)
-val stableSigningEnabled = signingEnvironment.all { !it.isNullOrBlank() }
-require(stableSigningEnabled || signingEnvironment.all { it.isNullOrBlank() }) {
-    "Set all ARENAAI_SIGNING_* environment variables, or leave all of them unset."
-}
+val stableSigningEnabled = !signingStoreFilePath.isNullOrBlank()
 val appVersionCode = providers.gradleProperty("appVersionCode").orElse("5").get().toInt()
 
 android {
@@ -41,11 +29,12 @@ android {
     signingConfigs {
         if (stableSigningEnabled) {
             create("github") {
+                // Стандартные параметры debug-подписи; сам приватный ключ хранится в GitHub Secret.
                 storeFile = file(requireNotNull(signingStoreFilePath))
                 storeType = "JKS"
-                storePassword = requireNotNull(signingStorePassword)
-                keyAlias = requireNotNull(signingKeyAlias)
-                keyPassword = requireNotNull(signingKeyPassword)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
             }
         }
     }

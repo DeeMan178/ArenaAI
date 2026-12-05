@@ -101,18 +101,24 @@ APK также прикладывается к каждому успешному
 
 ### Подпись для обновления без удаления
 
-APK из push-сборок подписывается постоянным ключом. Если secrets не настроены, push-сборка завершится ошибкой, а не выпустит APK с непостоянной подписью. Перед первой push-сборкой добавьте Actions secrets в **Settings → Secrets and variables → Actions**:
+GitHub подписывает все push-сборки одним сохранённым debug-ключом. Для настройки нужен **один GitHub Secret**: `ARENAAI_SIGNING_KEYSTORE_BASE64`. Секрет хранит файл ключа в Base64; стандартные параметры debug-ключа уже настроены в проекте. Это подпись только для debug APK, не для Google Play.
 
-- `ARENAAI_SIGNING_KEYSTORE_BASE64` — keystore в Base64;
-- `ARENAAI_SIGNING_STORE_PASSWORD` — пароль хранилища;
-- `ARENAAI_SIGNING_KEY_ALIAS` — alias ключа;
-- `ARENAAI_SIGNING_KEY_PASSWORD` — пароль ключа.
+Создай JKS-файл один раз с помощью `keytool` из JDK/Android Studio. В Windows PowerShell выполни команды в одном окне; файл будет создан вне репозитория, в `Documents\ArenaAI-Signing`:
 
-Создайте JKS keystore один раз с помощью `keytool` (из JDK/Android Studio), например: `keytool -genkeypair -v -keystore arenaai-upload.jks -storetype JKS -alias arenaai-upload -keyalg RSA -keysize 2048 -validity 10000`. Используйте alias `arenaai-upload`, сохраните оба пароля и не добавляйте keystore в Git. Закодируйте файл одной строкой: Linux — `base64 -w 0 arenaai-upload.jks`; macOS — `base64 < arenaai-upload.jks | tr -d '\n'`; PowerShell — `[Convert]::ToBase64String([IO.File]::ReadAllBytes("arenaai-upload.jks"))`. Скопируйте полученное значение и пароли в соответствующие Actions secrets. Надёжно сохраните keystore и используйте именно его для всех будущих сборок.
+```powershell
+$signDir = Join-Path $HOME 'Documents\ArenaAI-Signing'
+New-Item -ItemType Directory -Force -Path $signDir | Out-Null
+Set-Location $signDir
+keytool -genkeypair -v -keystore arenaai-debug.jks -storetype JKS -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Arena AI,C=DE" -noprompt
+$base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $signDir 'arenaai-debug.jks')))
+Set-Clipboard -Value $base64
+```
 
-Workflow оставляет пакет `ai.arena.app.debug` прежним и автоматически увеличивает `versionCode` по монотонному номеру запуска GitHub Actions.
+Затем открой **Settings → Secrets and variables → Actions → New repository secret**, назови его `ARENAAI_SIGNING_KEYSTORE_BASE64` и вставь значение из буфера обмена. Не присылай это значение в чат и не загружай файл `.jks` в Git. Сохрани файл-ключ в надёжном месте: для всех следующих APK нужен именно он.
 
-Android разрешает обновление только при совпадении package ID и сертификата подписи. Предыдущий workflow не сохранял keystore, поэтому совпадение подписи прежнего APK с новым ключом не проверено. Если сертификаты отличаются, Android не позволит установить новую версию поверх старой: один раз потребуется удалить старую установку и установить новый APK. После перехода на постоянный ключ последующие APK с теми же Secrets будут устанавливаться поверх.
+На macOS/Linux можно создать файл той же командой `keytool`, а Base64 получить так: Linux — `base64 -w 0 arenaai-debug.jks`; macOS — `base64 < arenaai-debug.jks | tr -d '\n'`. Полученный текст вставь в тот же один GitHub Secret.
+
+Пакет остаётся `ai.arena.app.debug`, а `versionCode` GitHub Actions увеличивает автоматически. Pull request запускает только проверку; APK публикуется для push/ручных запусков. Android требует совпадения package ID и сертификата подписи. Старый APK был собран без сохранённого ключа, поэтому совпадение его подписи с новым ключом неизвестно. Не удаляй установленное приложение заранее: сначала попробуй установить новый APK поверх. Если Android откажет из-за подписи, перед возможной переустановкой сделай резервную копию важных локальных данных.
 
 Сборка проверяет наличие Android-модуля и каталога версий перед запуском Gradle: при ошибке она остановится с понятным сообщением и не опубликует пустой APK.
 
@@ -129,7 +135,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew assembleRelease    # release-сборка (подпись не настроена)
 ```
 
-Без `ARENAAI_SIGNING_*` локальный `assembleDebug` использует стандартный debug-ключ и `versionCode` по умолчанию; такой APK не сможет обновить установленный GitHub APK с постоянной подписью. Для обновления используйте APK из Actions/Release либо настройте локальную сборку тем же keystore и большим `versionCode`.
+Локальный `assembleDebug` без `ARENAAI_SIGNING_KEYSTORE_PATH` использует собственный debug-ключ компьютера; такой APK не обновит GitHub APK с другим сертификатом. Для обновления используй APK из Actions/Release или настрой локальную сборку тем же keystore.
 
 В Android Studio: **File → Open…** → выберите корневую папку проекта. Файлы Gradle Wrapper уже включены в репозиторий; достаточно установить JDK 17 и Android SDK.
 

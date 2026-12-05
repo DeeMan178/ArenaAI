@@ -49,34 +49,25 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Configure stable APK signing
+      - name: Configure stable debug signing
         if: github.event_name != 'pull_request'
         shell: bash
         env:
           ARENAAI_SIGNING_KEYSTORE_BASE64: ${{ secrets.ARENAAI_SIGNING_KEYSTORE_BASE64 }}
-          ARENAAI_SIGNING_STORE_PASSWORD: ${{ secrets.ARENAAI_SIGNING_STORE_PASSWORD }}
-          ARENAAI_SIGNING_KEY_ALIAS: ${{ secrets.ARENAAI_SIGNING_KEY_ALIAS }}
-          ARENAAI_SIGNING_KEY_PASSWORD: ${{ secrets.ARENAAI_SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -z "$ARENAAI_SIGNING_KEYSTORE_BASE64" || -z "$ARENAAI_SIGNING_STORE_PASSWORD" || \
-                -z "$ARENAAI_SIGNING_KEY_ALIAS" || -z "$ARENAAI_SIGNING_KEY_PASSWORD" ]]; then
-            echo "::error title=Stable signing key missing::Add the four ARENAAI_SIGNING_* secrets in repository Settings > Secrets and variables > Actions."
+          if [[ -z "$ARENAAI_SIGNING_KEYSTORE_BASE64" ]]; then
+            echo "::error title=Debug signing key missing::Add the ARENAAI_SIGNING_KEYSTORE_BASE64 repository secret in Settings > Secrets and variables > Actions."
             exit 1
           fi
 
           umask 077
-          keystore="$RUNNER_TEMP/arenaai-signing.jks"
+          keystore="$RUNNER_TEMP/arenaai-debug.jks"
           printf '%s' "$ARENAAI_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           chmod 600 "$keystore"
           keytool -list -keystore "$keystore" -storetype JKS \
-            -storepass "$ARENAAI_SIGNING_STORE_PASSWORD" -alias "$ARENAAI_SIGNING_KEY_ALIAS" >/dev/null
-          {
-            printf 'ARENAAI_SIGNING_KEYSTORE_PATH=%s\n' "$keystore"
-            printf 'ARENAAI_SIGNING_STORE_PASSWORD=%s\n' "$ARENAAI_SIGNING_STORE_PASSWORD"
-            printf 'ARENAAI_SIGNING_KEY_ALIAS=%s\n' "$ARENAAI_SIGNING_KEY_ALIAS"
-            printf 'ARENAAI_SIGNING_KEY_PASSWORD=%s\n' "$ARENAAI_SIGNING_KEY_PASSWORD"
-          } >> "$GITHUB_ENV"
+            -storepass android -alias androiddebugkey >/dev/null
+          printf 'ARENAAI_SIGNING_KEYSTORE_PATH=%s\n' "$keystore" >> "$GITHUB_ENV"
 
       - name: Build APK
         shell: bash
