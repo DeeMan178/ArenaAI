@@ -1,0 +1,103 @@
+name: Android APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Check Android project files
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -f app/build.gradle.kts || -f app/build.gradle ]] || missing+=("app/build.gradle(.kts)")
+          [[ -f gradle/libs.versions.toml ]] || missing+=("gradle/libs.versions.toml (plugin version catalog)")
+          if ((${#missing[@]} > 0)); then
+            printf '::error title=Android project files missing::Cannot build an APK; missing: %s\n' "$(IFS=', '; echo "${missing[*]}")"
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android 35 SDK
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build APK
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Prepare downloadable APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print)
+          if ((${#apks[@]} != 1)); then
+            echo "::error title=APK output missing::Expected one debug APK, found ${#apks[@]}"
+            exit 1
+          fi
+          mkdir -p dist
+          cp "${apks[0]}" dist/ArenaAI.apk
+
+      - name: Save APK as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ArenaAI-debug-${{ github.sha }}
+          path: dist/ArenaAI.apk
+          if-no-files-found: error
+          retention-days: 90
+
+  publish-latest:
+    name: Publish latest APK
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ArenaAI-debug-${{ github.sha }}
+          path: dist
+
+      - name: Update latest GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest
+          target_commitish: ${{ github.sha }}
+          name: Arena AI — последняя сборка
+          body: |
+            APK автоматически собран GitHub Actions из ветки `main`.
+
+            Коммит: `${{ github.sha }}`
+
+            Это debug-сборка для установки на Android.
+          files: dist/ArenaAI.apk
+          overwrite_files: true
+          make_latest: true

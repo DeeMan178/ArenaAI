@@ -91,9 +91,19 @@ Android-приложение, в котором сайт **arena.ai** работ
 - **Navigation Compose**, **Coil**, **Material Icons Extended**, **Custom Tabs**
 - Ручной DI (`AppContainer` + `ArenaViewModelFactory`) — без Hilt
 
-## Сборка
+## Автоматическая сборка и скачивание APK
 
-Требуются JDK 17 и Android SDK (compileSdk 35).
+GitHub Actions собирает debug APK при каждом push, для каждого pull request и по ручному запуску. Сборка, запущенная для ветки `main`, автоматически обновляет релиз **«последняя сборка»**. После первой успешной сборки на `main` APK будет доступен по постоянной ссылке:
+
+[Скачать последнюю версию Arena AI (APK)](https://github.com/DeeMan178/ArenaAI/releases/latest/download/ArenaAI.apk)
+
+APK также прикладывается к каждому успешному запуску в **Actions → Android APK → Artifacts** (артефакты хранятся 90 дней). Релиз на `main` остаётся доступен по ссылке выше до следующей успешной сборки. Это debug APK для ручной установки, не сборка для Google Play. Чтобы ставить новые версии поверх предыдущей без удаления, потребуется постоянный ключ подписи и корректное увеличение `versionCode`.
+
+Сборка проверяет наличие Android-модуля и каталога версий перед запуском Gradle: при ошибке она остановится с понятным сообщением и не опубликует пустой APK.
+
+## Сборка вручную
+
+Для полной версии проекта требуются JDK 17 и Android SDK (compileSdk 35).
 
 ```bash
 # укажите путь к SDK (или создайте local.properties вручную)
@@ -104,7 +114,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew assembleRelease    # release-сборка (подпись не настроена)
 ```
 
-В Android Studio: **File → Open…** → выберите корневую папку проекта.
+В Android Studio: **File → Open…** → выберите корневую папку проекта. Файлы Gradle Wrapper уже включены в репозиторий; достаточно установить JDK 17 и Android SDK.
 
 ## Структура проекта
 
