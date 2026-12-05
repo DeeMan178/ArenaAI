@@ -81,25 +81,6 @@ fun UserAvatar(
     }
 }
 
-/** Бейдж тарифа (например, PRO) под именем пользователя. */
-@Composable
-fun PlanBadge(text: String) {
-    if (text.isBlank()) return
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(AccentBlue)
-            .padding(horizontal = 6.dp, vertical = 1.dp),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = OnAccent,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
 /** Верхняя панель вторичных экранов: стрелка «Назад», заголовок и действия. */
 @Composable
 fun ScreenTopBar(

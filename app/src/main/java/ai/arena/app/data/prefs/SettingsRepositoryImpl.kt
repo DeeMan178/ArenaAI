@@ -12,7 +12,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -32,7 +34,10 @@ class SettingsRepositoryImpl(
 
     private val dataStore = context.settingsDataStore
 
-    override val settings: Flow<AppSettings> = dataStore.data.map { prefs -> decode(prefs[KEY_SETTINGS]) }
+    override val settings: Flow<AppSettings> = flow {
+        clearLegacyProfileValues()
+        emitAll(dataStore.data.map { prefs -> decode(prefs[KEY_SETTINGS]) })
+    }
 
     override suspend fun current(): AppSettings = settings.first()
 
@@ -49,6 +54,14 @@ class SettingsRepositoryImpl(
 
     override suspend fun setApiKey(type: ProviderType, key: String) =
         withContext(Dispatchers.IO) { secureKeyStore.put(type.name, key) }
+
+    private suspend fun clearLegacyProfileValues() {
+        dataStore.edit { prefs ->
+            val raw = prefs[KEY_SETTINGS] ?: return@edit
+            val cleaned = removeLegacyProfileValuesFromJson(raw, json)
+            if (cleaned != raw) prefs[KEY_SETTINGS] = cleaned
+        }
+    }
 
     private fun decode(raw: String?): AppSettings = raw
         ?.takeIf { it.isNotBlank() }

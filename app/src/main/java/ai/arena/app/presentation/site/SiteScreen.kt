@@ -263,7 +263,7 @@ fun SiteRoute(
                     .background(Graphite),
             ) {
                 SiteTopBar(
-                    title = "Arena AI",
+                    title = ui.chatTitle,
                     drawerOpen = drawerState.isOpen,
                     // Основная кнопка меню — меню сайта; меню приложения — справа, в той же строке.
                     onMenu = { siteViewModel.openSiteMenu { scope.launch { drawerState.open() } } },
@@ -271,26 +271,10 @@ fun SiteRoute(
                     onAppMenu = { appMenuExpanded = true },
                 )
 
-                // Меню Arena AI: в той же строке, справа. Здесь же настройки, API-чаты и прочее.
+                // Меню приложения: функции клиента и разделы, работающие через API-ключ.
                 AppMenu(
                     expanded = appMenuExpanded,
                     onDismiss = { appMenuExpanded = false },
-                    onReload = {
-                        appMenuExpanded = false
-                        siteViewModel.reload()
-                    },
-                    onOpenInBrowser = {
-                        appMenuExpanded = false
-                        openUrl(context, ui.url)
-                    },
-                    onNewChat = {
-                        appMenuExpanded = false
-                        siteViewModel.newChat()
-                    },
-                    onSiteSection = { url ->
-                        appMenuExpanded = false
-                        siteViewModel.open(url)
-                    },
                     showApiSections = showApiSections,
                     onSettings = {
                         appMenuExpanded = false

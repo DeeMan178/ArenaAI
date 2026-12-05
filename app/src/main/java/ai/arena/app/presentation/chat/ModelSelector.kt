@@ -63,7 +63,6 @@ fun ChatTopBar(
     models: List<ModelInfo>,
     modelsLoading: Boolean,
     isTemporary: Boolean,
-    userName: String,
     onMenuClick: () -> Unit,
     onModelSelect: (String) -> Unit,
     onRefreshModels: () -> Unit,
@@ -101,7 +100,7 @@ fun ChatTopBar(
         }
         Spacer(Modifier.width(4.dp))
         UserAvatar(
-            name = userName,
+            name = "Пользователь",
             size = 32.dp,
             onClick = onProfileClick,
             modifier = Modifier.padding(end = 4.dp),

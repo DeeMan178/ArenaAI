@@ -3,7 +3,6 @@ package ai.arena.app.presentation.drawer
 import ai.arena.app.presentation.launchSafely
 import ai.arena.app.domain.model.Chat
 import ai.arena.app.domain.repository.ChatRepository
-import ai.arena.app.domain.repository.SettingsRepository
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,14 +25,11 @@ data class DrawerUiState(
     val searchActive: Boolean = false,
     val timeFilter: TimeFilter = TimeFilter.ALL,
     val chats: List<Chat> = emptyList(),
-    val userName: String = "",
-    val planBadge: String = "",
 )
 
 /** Состояние бокового меню: поиск, фильтр по времени, список чатов. */
 class DrawerViewModel(
     private val chatRepository: ChatRepository,
-    settingsRepository: SettingsRepository,
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -45,8 +41,7 @@ class DrawerViewModel(
         searchQuery,
         searchActive,
         timeFilter,
-        settingsRepository.settings,
-    ) { chats, query, active, filter, settings ->
+    ) { chats, query, active, filter ->
         val now = System.currentTimeMillis()
         val filtered = chats.filter { chat ->
             val matchesQuery = !active || query.isBlank() || chat.title.contains(query, ignoreCase = true)
@@ -63,8 +58,6 @@ class DrawerViewModel(
             searchActive = active,
             timeFilter = filter,
             chats = filtered,
-            userName = settings.userName,
-            planBadge = settings.planBadge,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DrawerUiState())
 

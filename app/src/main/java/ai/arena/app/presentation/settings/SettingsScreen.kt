@@ -422,26 +422,6 @@ fun SettingsRoute(
 
                 item {
                     SettingsCard("Интерфейс") {
-                        var userName by remember(settings.userName) { mutableStateOf(settings.userName) }
-                        ArenaTextField(
-                            value = userName,
-                            onValueChange = { value ->
-                                userName = value
-                                viewModel.updateSettings { it.copy(userName = value) }
-                            },
-                            placeholder = "Имя (для приветствия)",
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        var badge by remember(settings.planBadge) { mutableStateOf(settings.planBadge) }
-                        ArenaTextField(
-                            value = badge,
-                            onValueChange = { value ->
-                                badge = value
-                                viewModel.updateSettings { it.copy(planBadge = value) }
-                            },
-                            placeholder = "Бейдж тарифа (например, PRO)",
-                        )
-                        Spacer(Modifier.height(8.dp))
                         SwitchRow(
                             label = "Отправка по Enter (аппаратная клавиатура)",
                             checked = settings.sendWithEnter,

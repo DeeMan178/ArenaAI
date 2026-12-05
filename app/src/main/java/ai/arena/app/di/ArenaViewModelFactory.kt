@@ -42,7 +42,6 @@ class ArenaViewModelFactory(private val container: AppContainer) : ViewModelProv
 
         modelClass.isAssignableFrom(DrawerViewModel::class.java) -> DrawerViewModel(
             chatRepository = container.chatRepository,
-            settingsRepository = container.settingsRepository,
         ) as T
 
         modelClass.isAssignableFrom(NotebooksViewModel::class.java) -> NotebooksViewModel(

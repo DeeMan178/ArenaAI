@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -118,13 +117,12 @@ private fun SiteMenuGlyph() {
     }
 }
 
-/** Иконка «новый чат»: плюс, как в Gemini. */
+/** Иконка «новый чат»: две пересекающиеся линии образуют обычный плюс. */
 @Composable
 private fun PlusGlyph(color: Color) {
-    Column(
-        modifier = Modifier.size(width = 18.dp, height = 18.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        modifier = Modifier.size(18.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier

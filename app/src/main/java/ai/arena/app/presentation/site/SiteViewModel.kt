@@ -67,6 +67,7 @@ private data class SiteOptions(
 
 data class SiteUiState(
     val url: String = SiteRoutes.CHAT,
+    val chatTitle: String = "Новый чат",
     val loading: Boolean = true,
     /** Первая загрузка — показываем полноэкранную заставку, дальше только полоску прогресса. */
     val firstLoad: Boolean = true,
@@ -105,9 +106,10 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private var defaultUserAgent: String? = null
     private var translatorScript: String? = null
     private var skinScript: String? = null
+    private var chatTitleScript: String? = null
     private var startScript: ScriptHandler? = null
     private var bridgeAttached = false
-    private var blobBridge: BlobDownloadBridge? = null
+    private var androidBridge: ArenaAndroidBridge? = null
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermission: PermissionRequest? = null
     private val diagnosticsLog = StringBuilder()
@@ -184,7 +186,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     // ---------- Действия экрана ----------
 
     fun open(url: String) {
-        _ui.update { it.copy(url = url) }
+        _ui.update { it.copy(url = url, chatTitle = defaultChatTitle(url)) }
         val view = webView ?: return
         if (loaded) view.loadUrl(url)
     }
@@ -354,7 +356,15 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             updateBridge(view, url)
-            _ui.update { it.copy(url = url, loading = true, progress = 0, error = false) }
+            _ui.update {
+                it.copy(
+                    url = url,
+                    chatTitle = defaultChatTitle(url),
+                    loading = true,
+                    progress = 0,
+                    error = false,
+                )
+            }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
@@ -396,11 +406,21 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-            _ui.update { it.copy(url = url, canGoBack = view.canGoBack()) }
+            _ui.update {
+                it.copy(
+                    url = url,
+                    chatTitle = if (it.url == url) it.chatTitle else defaultChatTitle(url),
+                    canGoBack = view.canGoBack(),
+                )
+            }
         }
     }
 
     private fun siteChromeClient(appContext: Context) = object : WebChromeClient() {
+
+        override fun onReceivedTitle(view: WebView, title: String) {
+            setPageTitle(title)
+        }
 
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             _ui.update { it.copy(progress = newProgress, loading = newProgress < 100) }
@@ -514,13 +534,56 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         if (wanted == bridgeAttached) return
         bridgeAttached = wanted
         if (wanted) {
-            val bridge = blobBridge
-                ?: BlobDownloadBridge(view.context.applicationContext, ::notify, ::recordDiagnostic)
-                    .also { blobBridge = it }
+            val bridge = androidBridge
+                ?: ArenaAndroidBridge(
+                    view.context.applicationContext,
+                    ::notify,
+                    ::recordDiagnostic,
+                    ::setChatTitle,
+                ).also { androidBridge = it }
             view.addJavascriptInterface(bridge, BRIDGE_NAME)
         } else {
             view.removeJavascriptInterface(BRIDGE_NAME)
         }
+    }
+
+    private fun setChatTitle(title: String) {
+        val normalized = normalizePageTitle(title)
+        _ui.update { state ->
+            val nextTitle = normalized.ifBlank { defaultChatTitle(state.url) }
+            if (state.chatTitle == nextTitle) state else state.copy(chatTitle = nextTitle)
+        }
+    }
+
+    private fun setPageTitle(title: String) {
+        val normalized = normalizePageTitle(title)
+        if (normalized.isBlank()) return
+        _ui.update { state ->
+            if (state.chatTitle != defaultChatTitle(state.url) || state.chatTitle == normalized) {
+                state
+            } else {
+                state.copy(chatTitle = normalized)
+            }
+        }
+    }
+
+    private fun defaultChatTitle(url: String): String {
+        val path = SiteRoutes.pathOf(url)
+        return if (path == "/chat" || path.startsWith("/chat/")) "Новый чат" else ""
+    }
+
+    private fun normalizePageTitle(value: String): String {
+        var title = value.replace(Regex("\\s+"), " ").trim()
+        val brand = "Arena AI"
+        if (title.equals(brand, ignoreCase = true)) return ""
+        if (title.endsWith(brand, ignoreCase = true)) {
+            title = title.dropLast(brand.length).trimEnd(' ', ':', '|', '-', '—', '–')
+        }
+        if (title.startsWith(brand, ignoreCase = true)) {
+            title = title.drop(brand.length).trimStart(' ', ':', '|', '-', '—', '–')
+        }
+        if (title.equals("New chat", ignoreCase = true)) return "Новый чат"
+        return title.take(120)
     }
 
     private fun notify(message: String) = _ui.update { it.copy(notice = message) }
@@ -590,6 +653,10 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private fun skinSource(view: WebView): String =
         skinScript ?: SiteSkin.script(view.context.assets).also { skinScript = it }
 
+    private fun chatTitleSource(view: WebView): String =
+        chatTitleScript ?: view.context.assets.open("arena_chat_title.js").bufferedReader().use { it.readText() }
+            .also { chatTitleScript = it }
+
     /**
      * Скрипты, которые выполняются в самом начале загрузки страницы: оформление Gemini
      * и перевод на русский. Там, где такая возможность WebView недоступна, они выполняются
@@ -616,6 +683,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private fun injectScripts(view: WebView) {
         if (skinEnabled) view.evaluateJavascript(skinSource(view), null)
         injectTranslator(view)
+        view.evaluateJavascript(chatTitleSource(view), null)
     }
 
     private fun injectTranslator(view: WebView) {
@@ -712,11 +780,12 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         view.evaluateJavascript(script, null)
     }
 
-    /** Мост для скачивания blob-файлов; страница вызывает его методами `ArenaAndroid.*`. */
-    private class BlobDownloadBridge(
+    /** Мост страницы Arena AI для загрузок, диагностики и названия активного чата. */
+    private class ArenaAndroidBridge(
         private val context: Context,
         private val onMessage: (String) -> Unit,
         private val onDiagnostic: (String, String) -> Unit,
+        private val onChatTitle: (String) -> Unit,
     ) {
         private var name = "arena-file"
         private var mime = "application/octet-stream"
@@ -770,6 +839,10 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             if (kind.isBlank()) return
             onDiagnostic(kind, detail)
         }
+
+        /** Заголовок открытого чата для нативной верхней панели. */
+        @JavascriptInterface
+        fun setChatTitle(title: String) = onChatTitle(title)
 
         private fun fail() {
             reset()
