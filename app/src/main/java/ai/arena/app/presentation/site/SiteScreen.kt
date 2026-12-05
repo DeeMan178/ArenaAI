@@ -1,0 +1,694 @@
+package ai.arena.app.presentation.site
+
+import ai.arena.app.domain.model.Chat
+import ai.arena.app.presentation.components.EmptyState
+import ai.arena.app.presentation.drawer.DrawerContent
+import ai.arena.app.presentation.drawer.DrawerViewModel
+import ai.arena.app.presentation.drawer.RenameChatDialog
+import ai.arena.app.presentation.icons.SparkleLogo
+import ai.arena.app.presentation.navigation.Routes
+import ai.arena.app.presentation.notebooks.NotebookDialog
+import ai.arena.app.presentation.notebooks.NotebooksViewModel
+import ai.arena.app.presentation.theme.AccentBlue
+import ai.arena.app.presentation.theme.Graphite
+import ai.arena.app.presentation.theme.SurfaceDark
+import ai.arena.app.presentation.theme.TextPrimary
+import ai.arena.app.presentation.theme.TextSecondary
+import ai.arena.app.presentation.web.openUrl
+import android.Manifest
+import android.annotation.SuppressLint
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
+import kotlinx.coroutines.launch
+import java.io.File
+
+/**
+ * Главный экран: сайт Arena AI внутри приложения. Весь функционал сайта — чаты, выбор моделей,
+ * генерация картинок и видео, режим агента — без API-ключа, вход по аккаунту Google или почте.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SiteRoute(
+    siteViewModel: SiteViewModel,
+    drawerViewModel: DrawerViewModel,
+    notebooksViewModel: NotebooksViewModel,
+    navController: NavHostController,
+    showApiSections: Boolean,
+    onToggleApiSections: (Boolean) -> Unit,
+    onOpenApiChat: (String) -> Unit,
+) {
+    val ui by siteViewModel.ui.collectAsStateWithLifecycle()
+    val customView by siteViewModel.customView.collectAsStateWithLifecycle()
+    val popupView by siteViewModel.popupView.collectAsStateWithLifecycle()
+    val diagnostics by siteViewModel.diagnostics.collectAsStateWithLifecycle()
+    val drawerUi by drawerViewModel.ui.collectAsStateWithLifecycle()
+    val notebooks by notebooksViewModel.notebooks.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val snackbarHostState = remember { SnackbarHostState() }
+    var renameTarget by remember { mutableStateOf<Chat?>(null) }
+    var showNotebookDialog by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
+    var chooserTypes by remember { mutableStateOf<Array<String>?>(null) }
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    var appMenuExpanded by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+
+    val webView = remember { siteViewModel.webView(context) }
+    val container = remember { FrameLayout(context) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> siteViewModel.onFilesPicked(uris) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val uri = cameraUri
+        cameraUri = null
+        if (success && uri != null) siteViewModel.onFilesPicked(listOf(uri)) else siteViewModel.onFileChooserCancelled()
+    }
+    val micPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> siteViewModel.onMicPermissionResult(granted) }
+
+    // WebView добавляется в контейнер на время показа экрана и не уничтожается при уходе.
+    DisposableEffect(webView, container) {
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        container.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        siteViewModel.onFileChooser = { accept -> chooserTypes = accept }
+        siteViewModel.onMicPermission = { micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+        onDispose {
+            siteViewModel.onFileChooser = null
+            siteViewModel.onMicPermission = null
+            container.removeView(webView)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, webView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> siteViewModel.onResume()
+                Lifecycle.Event.ON_PAUSE -> siteViewModel.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(ui.notice) {
+        ui.notice?.let { notice ->
+            snackbarHostState.showSnackbar(notice)
+            siteViewModel.consumeNotice()
+        }
+    }
+
+    BackHandler(enabled = popupView != null || customView != null || ui.canGoBack) {
+        when {
+            popupView != null -> siteViewModel.closePopup()
+            customView != null -> siteViewModel.hideCustomView()
+            else -> siteViewModel.goBack()
+        }
+    }
+
+    val closeDrawer: () -> Unit = { scope.launch { drawerState.close() } }
+    val navigate: (String) -> Unit = { route ->
+        scope.launch {
+            drawerState.close()
+            navController.navigate(route) { launchSingleTop = true }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Graphite),
+    ) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            // Запасное меню приложения: если меню сайта недоступно. Свайпом не открывается,
+            // чтобы вертикальный скролл ответа не тянул панель.
+            gesturesEnabled = false,
+            scrimColor = Color.Black.copy(alpha = 0.6f),
+            drawerContent = {
+                Surface(
+                    color = SurfaceDark,
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .fillMaxHeight(),
+                ) {
+                    DrawerContent(
+                        state = drawerUi,
+                        notebooks = notebooks,
+                        showApiSections = showApiSections,
+                        onClose = closeDrawer,
+                        onNewChat = {
+                            siteViewModel.newChat()
+                            closeDrawer()
+                        },
+                        onReloadSite = {
+                            siteViewModel.reload()
+                            closeDrawer()
+                        },
+                        onOpenSiteRoute = { url ->
+                            siteViewModel.open(url)
+                            closeDrawer()
+                        },
+                        onLogoutSite = {
+                            closeDrawer()
+                            showLogoutConfirm = true
+                        },
+                        onOpenInBrowser = {
+                            closeDrawer()
+                            openUrl(context, ui.url)
+                        },
+                        onSearchActiveChange = drawerViewModel::setSearchActive,
+                        onSearchQueryChange = drawerViewModel::setSearchQuery,
+                        onTimeFilterChange = drawerViewModel::setTimeFilter,
+                        onOpenChat = { id ->
+                            closeDrawer()
+                            onOpenApiChat(id)
+                        },
+                        onRenameChat = { chat -> renameTarget = chat },
+                        onDeleteChat = drawerViewModel::deleteChat,
+                        onTogglePin = drawerViewModel::togglePin,
+                        onOpenSection = navigate,
+                        onCreateNotebook = { showNotebookDialog = true },
+                        onOpenNotebook = { id -> navigate(Routes.notebookDetail(id)) },
+                        onOpenSettings = { navigate(Routes.SETTINGS) },
+                        onToggleApiSections = onToggleApiSections,
+                    )
+                }
+            },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Graphite),
+            ) {
+                SiteTopBar(
+                    title = "Arena AI",
+                    drawerOpen = drawerState.isOpen,
+                    // Основная кнопка меню — меню сайта; меню приложения — справа, в той же строке.
+                    onMenu = { siteViewModel.openSiteMenu { scope.launch { drawerState.open() } } },
+                    onNewChat = siteViewModel::newChat,
+                    onAppMenu = { appMenuExpanded = true },
+                )
+
+                // Меню Arena AI: в той же строке, справа. Здесь же настройки, API-чаты и прочее.
+                AppMenu(
+                    expanded = appMenuExpanded,
+                    onDismiss = { appMenuExpanded = false },
+                    onReload = {
+                        appMenuExpanded = false
+                        siteViewModel.reload()
+                    },
+                    onOpenInBrowser = {
+                        appMenuExpanded = false
+                        openUrl(context, ui.url)
+                    },
+                    onNewChat = {
+                        appMenuExpanded = false
+                        siteViewModel.newChat()
+                    },
+                    onSiteSection = { url ->
+                        appMenuExpanded = false
+                        siteViewModel.open(url)
+                    },
+                    showApiSections = showApiSections,
+                    onSettings = {
+                        appMenuExpanded = false
+                        navigate(Routes.SETTINGS)
+                    },
+                    onLibrary = {
+                        appMenuExpanded = false
+                        navigate(Routes.LIBRARY)
+                    },
+                    onScheduled = {
+                        appMenuExpanded = false
+                        navigate(Routes.SCHEDULED)
+                    },
+                    onNotebooks = {
+                        appMenuExpanded = false
+                        showNotebookDialog = true
+                    },
+                    onLogout = {
+                        appMenuExpanded = false
+                        showLogoutConfirm = true
+                    },
+                    onDiagnostics = {
+                        appMenuExpanded = false
+                        showDiagnostics = true
+                    },
+                )
+
+                if (ui.loading && !ui.firstLoad) {
+                    // Полоса загрузки — тонкая линия, а не отдельная строка: место нужно чату.
+                    LinearProgressIndicator(
+                        progress = { ui.progress / 100f },
+                        color = AccentBlue,
+                        trackColor = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding(),
+                ) {
+                    AndroidView(factory = { container }, modifier = Modifier.fillMaxSize())
+
+                    if (ui.firstLoad && ui.loading) {
+                        SiteLoading()
+                    }
+                    if (ui.error) {
+                        SiteError(
+                            onRetry = siteViewModel::reload,
+                            onOpenInBrowser = { openUrl(context, ui.url) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Полноэкранное видео или превью сайта — поверх всего, включая системные панели.
+        customView?.let { view ->
+            key(view) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            addView(
+                                view,
+                                FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                ),
+                            )
+                        }
+                    },
+                    onRelease = { holder ->
+                        holder.removeAllViews()
+                        siteViewModel.customViewHidden()
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                )
+            }
+        }
+
+        // Всплывающее окно: выбор аккаунта Google или ссылка, открытая в новой вкладке.
+        popupView?.let { popup ->
+            key(popup) {
+                PopupOverlay(view = popup, onClose = siteViewModel::closePopup)
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(16.dp),
+        )
+    }
+
+    LaunchedEffect(showDiagnostics) {
+        if (showDiagnostics) siteViewModel.refreshDiagnostics()
+    }
+
+    if (showDiagnostics) {
+        AlertDialog(
+            onDismissRequest = { showDiagnostics = false },
+            containerColor = SurfaceDark,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Проверка сайта", color = TextPrimary) },
+            text = {
+                Text(
+                    text = diagnostics.ifBlank { "Страница ещё загружается." },
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiagnostics = false
+                        siteViewModel.copyDiagnosticsToClipboard()
+                    },
+                ) {
+                    Text("Скопировать", color = AccentBlue)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiagnostics = false }) {
+                    Text("Закрыть", color = TextSecondary)
+                }
+            },
+        )
+    }
+
+    if (ui.googleBlocked) {
+        AlertDialog(
+            onDismissRequest = siteViewModel::dismissGoogleBlocked,
+            containerColor = SurfaceDark,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Вход через Google недоступен", color = TextPrimary) },
+            text = {
+                Text(
+                    text = "Google не разрешил вход во встроенном браузере. Войдите на сайт по почте и " +
+                        "паролю — тогда чаты, модели, генерация картинок и видео и режим агента будут " +
+                        "доступны прямо в приложении. Либо откройте сайт в браузере.",
+                    color = TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        siteViewModel.dismissGoogleBlocked()
+                        siteViewModel.closePopup()
+                        openUrl(context, SiteRoutes.CHAT)
+                    },
+                ) {
+                    Text("Открыть в браузере", color = AccentBlue)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        siteViewModel.dismissGoogleBlocked()
+                        siteViewModel.closePopup()
+                    },
+                ) {
+                    Text("Войти по почте", color = TextSecondary)
+                }
+            },
+        )
+    }
+
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            containerColor = SurfaceDark,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Выйти из аккаунта?", color = TextPrimary) },
+            text = {
+                Text(
+                    text = "Сессия на сайте Arena AI будет завершена. При следующем входе " +
+                        "потребуется снова войти в аккаунт.",
+                    color = TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutConfirm = false
+                        siteViewModel.logout()
+                    },
+                ) {
+                    Text("Выйти", color = AccentBlue)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirm = false }) {
+                    Text("Отмена", color = TextSecondary)
+                }
+            },
+        )
+    }
+
+    chooserTypes?.let { types ->
+        val allowPhoto = types.any { it == "*/*" || it.startsWith("image/") }
+        AlertDialog(
+            onDismissRequest = {
+                chooserTypes = null
+                siteViewModel.onFileChooserCancelled()
+            },
+            containerColor = SurfaceDark,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Добавить файл", color = TextPrimary) },
+            text = {
+                Text(
+                    text = "Выберите файл из памяти телефона или сделайте снимок камерой.",
+                    color = TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        chooserTypes = null
+                        filePicker.launch(types)
+                    },
+                ) {
+                    Text("Выбрать файл", color = AccentBlue)
+                }
+            },
+            dismissButton = {
+                if (allowPhoto) {
+                    TextButton(
+                        onClick = {
+                            chooserTypes = null
+                            val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "capture.jpg")
+                            val uri = runCatching {
+                                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                            }.getOrNull()
+                            if (uri == null) {
+                                siteViewModel.onFileChooserCancelled()
+                            } else {
+                                cameraUri = uri
+                                runCatching { cameraLauncher.launch(uri) }
+                                    .onFailure { siteViewModel.onFileChooserCancelled() }
+                            }
+                        },
+                    ) {
+                        Text("Камера", color = TextSecondary)
+                    }
+                } else {
+                    TextButton(
+                        onClick = {
+                            chooserTypes = null
+                            siteViewModel.onFileChooserCancelled()
+                        },
+                    ) {
+                        Text("Отмена", color = TextSecondary)
+                    }
+                }
+            },
+        )
+    }
+
+    if (showNotebookDialog) {
+        NotebookDialog(
+            initial = null,
+            onDismiss = { showNotebookDialog = false },
+            onSave = { name, emoji, description, systemPrompt ->
+                notebooksViewModel.saveNotebook(name, emoji, description, systemPrompt)
+                showNotebookDialog = false
+            },
+        )
+    }
+
+    renameTarget?.let { chat ->
+        RenameChatDialog(
+            chat = chat,
+            onDismiss = { renameTarget = null },
+            onConfirm = { title ->
+                drawerViewModel.renameChat(chat.id, title)
+                renameTarget = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun PopupOverlay(view: WebView, onClose: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Graphite),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(56.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Outlined.Close, contentDescription = "Закрыть окно", tint = TextPrimary)
+            }
+            Text(
+                text = "Arena AI",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
+        AndroidView(
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    addView(
+                        view,
+                        FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                        ),
+                    )
+                }
+            },
+            onRelease = { holder -> holder.removeAllViews() },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding(),
+        )
+    }
+}
+
+@Composable
+private fun SiteLoading() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Graphite),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        SparkleLogo(Modifier.size(56.dp))
+        Spacer(Modifier.height(24.dp))
+        CircularProgressIndicator(
+            modifier = Modifier.size(28.dp),
+            strokeWidth = 3.dp,
+            color = AccentBlue,
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "Загружаем Arena AI…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+        )
+    }
+}
+
+@Composable
+private fun SiteError(onRetry: () -> Unit, onOpenInBrowser: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Graphite)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        EmptyState(
+            icon = Icons.Outlined.CloudOff,
+            title = "Не удалось загрузить сайт",
+            subtitle = "Проверьте подключение к интернету и попробуйте ещё раз.",
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentBlue,
+                    contentColor = Color(0xFF062E6F),
+                ),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text("Повторить")
+            }
+            Button(
+                onClick = onOpenInBrowser,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SurfaceDark,
+                    contentColor = TextPrimary,
+                ),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text("Открыть в браузере")
+            }
+        }
+    }
+}

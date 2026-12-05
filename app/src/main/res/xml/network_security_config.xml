@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- По умолчанию разрешён только HTTPS. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Исключение для локальных прокси/шлюзов (Ollama, arena2api, LM Studio и т.п.).
+         Если ваш шлюз работает по HTTP в локальной сети (192.168.x.x), добавьте его
+         домен в этот список или установите cleartextTrafficPermitted="true" в base-config. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>

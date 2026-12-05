@@ -1,0 +1,533 @@
+/*
+ * Стиль Gemini для сайта Arena AI внутри приложения.
+ *
+ * Меняется только внешний вид: цвета, шрифты, скругления, тени. Структура сайта,
+ * расположение кнопок и весь функционал (чат, агент, выбор модели, генерация,
+ * загрузка файлов) остаются как есть — правила лишь переопределяют оформление.
+ *
+ * Файл подключается скриптом arena_gemini_skin.js в <style id="arena-gemini-skin">.
+ */
+
+/* ---------- Палитра и шрифты Gemini (тёмная тема) ---------- */
+:root,
+html,
+html.dark,
+html.light,
+.dark,
+.light {
+  color-scheme: dark !important;
+
+  --arena-font: "Google Sans Text", "Google Sans", Roboto, "Noto Sans", system-ui, sans-serif;
+  --arena-display: "Google Sans", "Google Sans Text", Roboto, "Noto Sans", system-ui, sans-serif;
+  --arena-mono: "Roboto Mono", ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+
+  --font-basel-grotesk: var(--arena-font) !important;
+  --font-inter: var(--arena-font) !important;
+  --font-martina-plantijn: var(--arena-display) !important;
+  --font-basel-grotesk-mono: var(--arena-mono) !important;
+  --font-dm-mono: var(--arena-mono) !important;
+
+  /* Поверхности: #131314, #1E1F20, #282A2C, #3C4043 */
+  --surface-primary: 240 3% 8% !important;
+  --surface-secondary: 210 5% 16% !important;
+  --surface-tertiary: 210 3% 12% !important;
+  --surface-raised: 210 5% 16% !important;
+  --surface-raised-alt: 210 5% 16% !important;
+  --surface-raised-tertiary: 210 5% 16% !important;
+  --surface-floating: 210 5% 16% !important;
+  --surface-highlight: 206 6% 25% !important;
+  --surface-skeleton: 210 5% 16% !important;
+
+  /* Текст: #E3E3E3, #C4C7C5, #9AA0A6 */
+  --text-primary: 0 0% 89% !important;
+  --text-secondary: 140 3% 77% !important;
+  --text-tertiary: 210 6% 63% !important;
+  --text-muted: 210 6% 63% !important;
+  --text-placeholder: 0 0% 89% / 45% !important;
+  --header-primary: 0 0% 89% !important;
+  --header-secondary: 140 3% 77% !important;
+
+  /* Границы: #444746 */
+  --border-faint: 160 2% 27% !important;
+  --border-faint-solid: 160 2% 27% !important;
+  --border-medium: 160 2% 27% !important;
+  --border-strong: 0 0% 37% !important;
+  --border-primary: 0 0% 89% !important;
+
+  /* Интерактивные элементы: синий #8AB4F8, текст на нём #062E6F */
+  --interactive-active: 0 0% 100% !important;
+  --interactive-normal: 140 3% 77% !important;
+  --interactive-link: 217 89% 76% !important;
+  --interactive-cta: 217 89% 76% !important;
+  --interactive-cta-hover: 217 88% 83% !important;
+  --interactive-cta-active: 216 88% 91% !important;
+  --interactive-cta-focus: 217 89% 76% !important;
+  --interactive-on-cta: 217 90% 23% !important;
+  --interactive-cta-secondary: 210 5% 16% !important;
+  --interactive-cta-secondary-hover: 206 6% 25% !important;
+  --interactive-cta-secondary-active: 206 6% 25% !important;
+  --interactive-inverted: 240 3% 8% !important;
+  --interactive-on-inverted: 0 0% 89% !important;
+  --interactive-negative: 5 81% 73% !important;
+  --interactive-positive: 137 40% 65% !important;
+  --interactive-warning: 45 97% 69% !important;
+  --interactive-purple: 272 90% 76% !important;
+  --interactive-pink: 327 100% 77% !important;
+
+  /* Палитра бренда */
+  --brand-blue-1: 217 100% 96% !important;
+  --brand-blue-2: 216 88% 91% !important;
+  --brand-blue-3: 217 88% 83% !important;
+  --brand-blue-4: 217 89% 76% !important;
+  --brand-blue-5: 217 89% 68% !important;
+  --brand-blue-6: 217 89% 61% !important;
+  --brand-blue-7: 214 82% 51% !important;
+  --brand-blue-8: 215 79% 46% !important;
+  --brand-blue-9: 216 77% 42% !important;
+  --brand-blue-10: 217 76% 37% !important;
+  --brand-blue: 217 89% 76% !important;
+  --brand-green: 137 40% 65% !important;
+  --brand-red: 5 81% 73% !important;
+  --brand-yellow: 45 97% 69% !important;
+  --brand-teal: 190 75% 70% !important;
+  --highlight-background: 217 89% 76% !important;
+  --highlight-text: 217 90% 23% !important;
+
+  /* Токены shadcn */
+  --background: 240 3% 8% !important;
+  --foreground: 0 0% 89% !important;
+  --card: 210 5% 16% !important;
+  --card-foreground: 0 0% 89% !important;
+  --popover: 210 5% 16% !important;
+  --popover-foreground: 0 0% 89% !important;
+  --primary: 217 89% 76% !important;
+  --primary-foreground: 217 90% 23% !important;
+  --secondary: 210 5% 16% !important;
+  --secondary-foreground: 0 0% 89% !important;
+  --muted: 210 5% 16% !important;
+  --muted-foreground: 210 6% 63% !important;
+  --accent: 210 5% 16% !important;
+  --accent-foreground: 0 0% 89% !important;
+  --destructive: 5 81% 73% !important;
+  --destructive-foreground: 240 3% 8% !important;
+  --border: 160 2% 27% !important;
+  --input: 160 2% 27% !important;
+  --ring: 217 89% 76% !important;
+  --tw-ring-offset-color: #131314 !important;
+
+  /* Боковая панель */
+  --sidebar-background: 210 3% 12% !important;
+  --sidebar-foreground: 0 0% 89% !important;
+  --sidebar-primary: 217 89% 76% !important;
+  --sidebar-primary-foreground: 217 90% 23% !important;
+  --sidebar-accent: 210 5% 16% !important;
+  --sidebar-accent-foreground: 0 0% 89% !important;
+  --sidebar-border: 160 2% 27% !important;
+  --sidebar-ring: 217 89% 76% !important;
+}
+
+/* ---------- Общее ---------- */
+html,
+body {
+  background: #131314 !important;
+  color: #e3e3e3 !important;
+  font-family: var(--arena-font) !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  background: rgba(138, 180, 248, 0.35);
+  color: #e3e3e3;
+}
+
+html,
+body {
+  scrollbar-width: thin;
+  scrollbar-color: #444746 transparent;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.font-heading,
+.font-rebrand-serif,
+.header-2xl,
+.header-5xl,
+.\!font-rebrand-serif {
+  font-family: var(--arena-display) !important;
+  letter-spacing: 0 !important;
+}
+
+.font-sans,
+.font-rebrand-sans,
+.body-sm,
+.body-base,
+.body-lg,
+.body-xs,
+.body-xxs {
+  font-family: var(--arena-font) !important;
+}
+
+.prose,
+.prose :where(p, ul, ol, li, blockquote, h1, h2, h3, h4, h5, h6, th, td) {
+  font-family: var(--arena-font) !important;
+}
+
+.prose pre,
+.prose code,
+pre,
+code {
+  font-family: var(--arena-mono) !important;
+}
+
+.prose pre {
+  border-radius: 12px !important;
+}
+
+input,
+textarea,
+select {
+  border-radius: 12px !important;
+}
+
+/* ---------- Шапка: круглая кнопка меню, кнопки входа — «таблетки» ---------- */
+.grid.min-h-14 {
+  background: transparent !important;
+}
+
+.grid.min-h-14 > div:first-child button {
+  width: 40px !important;
+  height: 40px !important;
+  border-radius: 9999px !important;
+  color: #c4c7c5 !important;
+}
+
+.grid.min-h-14 > div:first-child button:hover {
+  background: #282a2c !important;
+  color: #e3e3e3 !important;
+}
+
+.grid.min-h-14 button {
+  border-radius: 9999px !important;
+  font-weight: 500 !important;
+}
+
+.grid.min-h-14 [data-arena-role="login"] {
+  border-color: transparent !important;
+  background: transparent !important;
+  color: #8ab4f8 !important;
+}
+
+.grid.min-h-14 [data-arena-role="login"]:hover {
+  background: #282a2c !important;
+}
+
+.grid.min-h-14 [data-arena-role="signup"] {
+  border-color: transparent !important;
+  background: #8ab4f8 !important;
+  color: #062e6f !important;
+}
+
+.grid.min-h-14 [data-arena-role="signup"]:hover {
+  background: #aecbfa !important;
+}
+
+/* ---------- Приветствие: крупный текст с градиентом Gemini ---------- */
+h1.header-5xl,
+.header-5xl,
+p.text-2xl.sm\:text-5xl {
+  font-family: var(--arena-display) !important;
+  font-weight: 400 !important;
+  font-size: clamp(34px, 9.5vw, 46px) !important;
+  line-height: 1.16 !important;
+  letter-spacing: 0 !important;
+  background: linear-gradient(90deg, #4285f4 0%, #9b72cb 52%, #d96570 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: transparent !important;
+}
+
+h1.header-5xl *,
+.header-5xl *,
+p.text-2xl.sm\:text-5xl * {
+  background: none !important;
+  background-color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  color: transparent !important;
+  font-family: inherit !important;
+  font-style: normal !important;
+  font-weight: inherit !important;
+  letter-spacing: inherit !important;
+}
+
+/* ---------- Подсказки на главной: «чипы» вместо строк ---------- */
+ul.max-h-\[45dvh\] {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+ul.max-h-\[45dvh\] > li {
+  border: 0 !important;
+}
+
+ul.max-h-\[45dvh\] > li > a,
+ul.max-h-\[45dvh\] > li > button {
+  width: auto !important;
+  padding: 8px 16px !important;
+  border: 1px solid #444746 !important;
+  border-radius: 9999px !important;
+  background: transparent !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+}
+
+ul.max-h-\[45dvh\] > li > a:hover,
+ul.max-h-\[45dvh\] > li > button:hover {
+  background: #282a2c !important;
+}
+
+ul.max-h-\[45dvh\] > li > a span.text-text-tertiary,
+ul.max-h-\[45dvh\] > li > button span.text-text-tertiary {
+  display: none !important;
+}
+
+/* ---------- Поле ввода: скруглённая «капсула» без рамки ---------- */
+[data-perf-target="composer"] {
+  background: transparent !important;
+}
+
+form.relative.w-full > div.bg-surface-secondary {
+  background: #282a2c !important;
+  border: 1px solid transparent !important;
+  border-radius: 28px !important;
+  box-shadow: none !important;
+}
+
+form.relative.w-full > div.bg-surface-secondary:focus-within {
+  border-color: #444746 !important;
+}
+
+form.relative.w-full > div.bg-surface-secondary > div {
+  border-radius: 28px !important;
+}
+
+form.relative.w-full .border-border-faint.border-t {
+  border-top: 0 !important;
+  padding: 4px 8px 8px !important;
+}
+
+form.relative.w-full .tiptap.ProseMirror {
+  padding: 12px 16px 4px !important;
+  font-size: 16px !important;
+  line-height: 24px !important;
+}
+
+form.relative.w-full button {
+  border-radius: 9999px !important;
+  color: #c4c7c5 !important;
+  font-size: 14px !important;
+}
+
+form.relative.w-full button:hover {
+  background: #3c4043 !important;
+  color: #e3e3e3 !important;
+}
+
+form.relative.w-full button[aria-label="Add files"] {
+  width: 40px !important;
+  height: 40px !important;
+}
+
+form.relative.w-full [data-arena-role="model"] {
+  color: #8ab4f8 !important;
+  font-weight: 500 !important;
+}
+
+form.relative.w-full [data-arena-role="model"]:hover {
+  background: #3c4043 !important;
+  color: #aecbfa !important;
+}
+
+/* ---------- Сообщения пользователя: «пузырь» как в Gemini ---------- */
+.arena-gemini-user-bubble,
+p.bg-surface-raised.max-w-prose {
+  background: #282a2c !important;
+  border-radius: 20px 20px 6px 20px !important;
+  padding: 12px 16px !important;
+  font-size: 16px !important;
+  line-height: 24px !important;
+}
+
+/* ---------- Боковая панель ---------- */
+[data-sidebar="sidebar"] {
+  background: #1e1f20 !important;
+  border: 0 !important;
+  border-radius: 0 20px 20px 0 !important;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.5) !important;
+  outline: none !important;
+}
+
+[data-sidebar="sidebar"] [data-arena-role="login"],
+[data-sidebar="sidebar"] [data-arena-role="signup"] {
+  border-color: transparent !important;
+  background: #8ab4f8 !important;
+  color: #062e6f !important;
+  font-weight: 500 !important;
+}
+
+[data-sidebar="sidebar"] [data-arena-role="login"]:hover,
+[data-sidebar="sidebar"] [data-arena-role="signup"]:hover {
+  background: #aecbfa !important;
+}
+
+[data-sidebar="sidebar"] button {
+  border-radius: 9999px !important;
+}
+
+[data-sidebar="sidebar"] .peer\/menu-button {
+  min-height: 48px !important;
+  padding: 0 16px !important;
+  border-radius: 9999px !important;
+  font-size: 16px !important;
+}
+
+[data-sidebar="sidebar"] .peer\/menu-button:hover {
+  background: #282a2c !important;
+}
+
+[data-sidebar="sidebar"] [data-active="true"] {
+  background: #282a2c !important;
+}
+
+/* ---------- Выпадающие меню и диалоги ---------- */
+[data-radix-popper-content-wrapper] > div {
+  background: #282a2c !important;
+  border: 1px solid #444746 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+}
+
+[data-radix-popper-content-wrapper] [role="option"],
+[data-radix-popper-content-wrapper] [role="menuitem"],
+[data-radix-popper-content-wrapper] [role="menuitemradio"],
+[data-radix-popper-content-wrapper] [role="menuitemcheckbox"] {
+  width: auto !important;
+  margin: 2px 6px !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+}
+
+[data-radix-popper-content-wrapper] [role="option"] {
+  background: transparent !important;
+}
+
+[data-radix-popper-content-wrapper] [role="option"]:hover,
+[data-radix-popper-content-wrapper] [role="option"][data-highlighted],
+[data-radix-popper-content-wrapper] [role="option"][data-state="checked"],
+[data-radix-popper-content-wrapper] [role="menuitem"][data-highlighted] {
+  background: #3c4043 !important;
+}
+
+[role="dialog"] {
+  outline: none !important;
+}
+
+[role="dialog"].left-\[50\%\] {
+  background: #1e1f20 !important;
+  border: 1px solid #444746 !important;
+  border-radius: 28px !important;
+}
+
+/* ---------- Скролл ответов: только вертикаль ---------- */
+
+/* Страница не должна ездить вбок: иначе вертикальный свайп «застревает». */
+@media (max-width: 767px) {
+  main.overflow-x-auto {
+    overflow-x: hidden !important;
+  }
+}
+
+/* Пока жест вертикальный, браузер сам прокручивает ответ и отменяет горизонтальные
+   обработчики сайта; горизонтальная прокрутка остаётся только у блоков кода и таблиц. */
+#chat-area,
+#chat-area * {
+  touch-action: pan-y;
+}
+
+#chat-area pre,
+#chat-area table,
+#chat-area .overflow-x-auto,
+#chat-area .overflow-x-scroll,
+#chat-area .overflow-auto {
+  touch-action: pan-x pan-y;
+}
+
+#chat-area .touch-none,
+#chat-area .touch-none * {
+  touch-action: none;
+}
+
+#chat-area [contenteditable="true"],
+#chat-area [contenteditable="true"] *,
+#chat-area input,
+#chat-area textarea {
+  touch-action: auto;
+}
+
+#chat-area [data-radix-scroll-area-viewport],
+#chat-area .overflow-y-auto {
+  overscroll-behavior: contain;
+}
+
+/* ---------- Компактная шапка: место отдаётся чату ---------- */
+
+/* Рядом с нативной панелью приложения у сайта остаётся только название чата:
+   вторая кнопка меню и кнопки входа уезжают в меню Arena AI. */
+div.grid.min-h-14 {
+  min-height: 0 !important;
+  height: 36px !important;
+  padding: 0 12px !important;
+  gap: 4px !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+div.grid.min-h-14 > button[data-perf-target="sidebar_toggle"] {
+  display: none !important;
+}
+
+div.grid.min-h-14 button[data-arena-role="login"],
+div.grid.min-h-14 button[data-arena-role="signup"] {
+  display: none !important;
+}
+
+div.grid.min-h-14 button[data-perf-target="sidebar_toggle"],
+div.grid.min-h-14 button[aria-label="Open sidebar"] {
+  display: none !important;
+}
+
+/* ---------- Кнопки поля ввода: касания обрабатываются сайтом ---------- */
+
+/* Панель инструментов (в том числе «Модель») не должна терять нажатия из-за
+   правил touch-action и сторожа жестов — иначе меню моделей не открывается. */
+#chat-area form.relative.w-full button,
+#chat-area form.relative.w-full button *,
+#chat-area form.relative.w-full [role="combobox"],
+#chat-area form.relative.w-full [role="combobox"] * {
+  touch-action: auto !important;
+}
+
+/* Меню выбора модели открывается в портале поверх страницы: слой всегда сверху. */
+[data-radix-popper-content-wrapper] {
+  z-index: 2147483000 !important;
+  touch-action: auto !important;
+}

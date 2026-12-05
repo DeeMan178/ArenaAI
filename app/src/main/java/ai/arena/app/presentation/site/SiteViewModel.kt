@@ -1,0 +1,902 @@
+package ai.arena.app.presentation.site
+
+import ai.arena.app.domain.repository.SettingsRepository
+import ai.arena.app.presentation.launchSafely
+import ai.arena.app.presentation.web.openUrl
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.provider.MediaStore
+import android.util.Base64
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.annotation.RequiresApi
+import androidx.lifecycle.ViewModel
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Настройки сайта: представляться браузером, переводить на русский, оформление Gemini. */
+private data class SiteOptions(
+    val browserUserAgent: Boolean,
+    val translate: Boolean,
+    val geminiSkin: Boolean,
+)
+
+data class SiteUiState(
+    val url: String = SiteRoutes.CHAT,
+    val loading: Boolean = true,
+    /** Первая загрузка — показываем полноэкранную заставку, дальше только полоску прогресса. */
+    val firstLoad: Boolean = true,
+    val progress: Int = 0,
+    val error: Boolean = false,
+    val canGoBack: Boolean = false,
+    /** Google отказал во входе из встроенного браузера. */
+    val googleBlocked: Boolean = false,
+    val notice: String? = null,
+)
+
+/**
+ * Сайт Arena AI внутри приложения: весь функционал сайта (чаты, выбор моделей, генерация картинок
+ * и видео, режим агента) без API-ключа. WebView живёт в ViewModel, поэтому страница не перезагружается
+ * при повороте экрана и при переходах в настройки.
+ */
+class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewModel() {
+
+    private val _ui = MutableStateFlow(SiteUiState())
+    val ui: StateFlow<SiteUiState> = _ui.asStateFlow()
+
+    /** Полноэкранное видео или превью, которое сайт открыл поверх страницы. */
+    private val _customView = MutableStateFlow<View?>(null)
+    val customView: StateFlow<View?> = _customView.asStateFlow()
+
+    /** Всплывающее окно (вход через Google, ссылки в новой вкладке). */
+    private val _popupView = MutableStateFlow<WebView?>(null)
+    val popupView: StateFlow<WebView?> = _popupView.asStateFlow()
+
+    private val _diagnostics = MutableStateFlow("")
+    /** Текст пункта «Проверка сайта». */
+    val diagnostics: StateFlow<String> = _diagnostics.asStateFlow()
+
+    @SuppressLint("StaticFieldLeak")
+    private var webView: WebView? = null
+    private var defaultUserAgent: String? = null
+    private var translatorScript: String? = null
+    private var skinScript: String? = null
+    private var startScript: ScriptHandler? = null
+    private var bridgeAttached = false
+    private var blobBridge: BlobDownloadBridge? = null
+    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingPermission: PermissionRequest? = null
+    private val diagnosticsLog = StringBuilder()
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    /** Настройки сайта; null — ещё не прочитаны. */
+    private var options: SiteOptions? = null
+    private var translateEnabled = true
+    private var skinEnabled = true
+    private var pendingLoad = false
+    private var loaded = false
+
+    /** Экран подставляет выбор файлов и запрос доступа к микрофону. */
+    var onFileChooser: ((Array<String>) -> Unit)? = null
+    var onMicPermission: (() -> Unit)? = null
+
+    init {
+        launchSafely {
+            settingsRepository.settings
+                .map { SiteOptions(it.siteBrowserUserAgent, it.siteTranslate, it.siteGeminiSkin) }
+                .distinctUntilChanged()
+                .collect { next ->
+                    val previous = options
+                    options = next
+                    translateEnabled = next.translate
+                    skinEnabled = next.geminiSkin
+                    val view = webView ?: return@collect
+                    applyUserAgent(view, next.browserUserAgent)
+                    updateStartScript(view)
+                    when {
+                        pendingLoad -> {
+                            pendingLoad = false
+                            loaded = true
+                            view.loadUrl(_ui.value.url)
+                        }
+
+                        loaded && previous != null && previous != next -> view.reload()
+                    }
+                }
+        }
+    }
+
+    /** Создаёт WebView один раз; повторные вызовы возвращают тот же экземпляр. */
+    @SuppressLint("SetJavaScriptEnabled")
+    fun webView(context: Context): WebView {
+        webView?.let { return it }
+        val view = WebView(context)
+        val appContext = context.applicationContext
+        defaultUserAgent = view.settings.userAgentString
+        configure(view)
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(view, true)
+        }
+        view.webViewClient = siteClient(appContext)
+        view.webChromeClient = siteChromeClient(appContext)
+        view.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+            onDownload(appContext, url, contentDisposition, mimeType)
+        }
+        webView = view
+        val current = options
+        if (current == null) {
+            // Настройки ещё читаются — загрузим страницу, как только они придут.
+            pendingLoad = true
+        } else {
+            applyUserAgent(view, current.browserUserAgent)
+            updateStartScript(view)
+            loaded = true
+            view.loadUrl(_ui.value.url)
+        }
+        return view
+    }
+
+    // ---------- Действия экрана ----------
+
+    fun open(url: String) {
+        _ui.update { it.copy(url = url) }
+        val view = webView ?: return
+        if (loaded) view.loadUrl(url)
+    }
+
+    fun newChat() = open(SiteRoutes.CHAT)
+
+    /**
+     * Главное меню экрана — меню самого сайта (новый чат, история, поиск, рейтинг).
+     * Кнопку сайта нажимаем из страницы; если её нет, показываем меню приложения.
+     */
+    fun openSiteMenu(fallback: () -> Unit) {
+        val view = webView
+        if (view == null) {
+            fallback()
+            return
+        }
+        view.evaluateJavascript(OPEN_SIDEBAR_JS) { result ->
+            if (result?.trim('"').equals("false", ignoreCase = true)) fallback()
+        }
+    }
+
+    fun reload() {
+        _ui.update { it.copy(error = false, loading = true) }
+        webView?.reload()
+    }
+
+    fun goBack() {
+        webView?.goBack()
+    }
+
+    fun onResume() {
+        webView?.let { view ->
+            view.onResume()
+            view.resumeTimers()
+        }
+    }
+
+    fun onPause() {
+        webView?.let { view ->
+            view.onPause()
+            view.pauseTimers()
+        }
+        CookieManager.getInstance().flush()
+    }
+
+    fun dismissGoogleBlocked() = _ui.update { it.copy(googleBlocked = false) }
+
+    fun consumeNotice() = _ui.update { it.copy(notice = null) }
+
+    fun setShowApiSections(show: Boolean) {
+        launchSafely { settingsRepository.update { it.copy(showApiSections = show) } }
+    }
+
+    /** Выход из аккаунта на сайте: чистим cookies и локальные данные, открываем новый чат. */
+    fun logout() {
+        val view = webView
+        closePopup()
+        CookieManager.getInstance().removeAllCookies {
+            view?.post {
+                view.clearCache(true)
+                view.clearHistory()
+                view.clearFormData()
+                WebStorage.getInstance().deleteAllData()
+                view.loadUrl(SiteRoutes.CHAT)
+            }
+        }
+        _ui.update {
+            it.copy(url = SiteRoutes.CHAT, canGoBack = false, notice = "Вы вышли из аккаунта на сайте")
+        }
+    }
+
+    fun onFilesPicked(uris: List<Uri>) {
+        val callback = pendingFileCallback ?: return
+        pendingFileCallback = null
+        callback.onReceiveValue(uris.takeIf { it.isNotEmpty() }?.toTypedArray())
+    }
+
+    fun onFileChooserCancelled() {
+        val callback = pendingFileCallback ?: return
+        pendingFileCallback = null
+        callback.onReceiveValue(null)
+    }
+
+    fun onMicPermissionResult(granted: Boolean) {
+        val request = pendingPermission ?: return
+        pendingPermission = null
+        if (granted) request.grant(request.resources) else request.deny()
+    }
+
+    fun hideCustomView() {
+        _customView.value = null
+    }
+
+    /** Экран убрал полноэкранное видео — сообщаем WebView, что оно закрыто. */
+    fun customViewHidden() {
+        val callback = customViewCallback ?: return
+        customViewCallback = null
+        callback.onCustomViewHidden()
+    }
+
+    fun closePopup() {
+        val child = _popupView.value ?: return
+        _popupView.value = null
+        // Страница вызывает window.close() из колбэка самого окна — уничтожаем его после колбэка.
+        Handler(Looper.getMainLooper()).post {
+            (child.parent as? ViewGroup)?.removeView(child)
+            child.stopLoading()
+            child.destroy()
+        }
+    }
+
+    override fun onCleared() {
+        closePopup()
+        startScript?.remove()
+        startScript = null
+        webView?.let { view ->
+            view.stopLoading()
+            view.removeJavascriptInterface(BRIDGE_NAME)
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.destroy()
+        }
+        webView = null
+        super.onCleared()
+    }
+
+    // ---------- Настройка WebView ----------
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configure(view: WebView) {
+        // Фон Gemini (#131314): страница не мигает чёрным при загрузке.
+        view.setBackgroundColor(0xFF131314.toInt())
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            javaScriptCanOpenWindowsAutomatically = true
+            // Нужно для входа через Google: сайт открывает окно выбора аккаунта.
+            setSupportMultipleWindows(true)
+            mediaPlaybackRequiresUserGesture = false
+            setGeolocationEnabled(false)
+            // Тёмная тема сайта — как в Gemini.
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, true)
+            }
+        }
+        // На новых версиях Android у встроенного браузера можно отключить заголовок X-Requested-With,
+        // по которому Google узнаёт WebView и отказывает во входе. Метода нет в SDK 35 — вызываем по имени.
+        runCatching {
+            val mode = WebSettings::class.java.getField("REQUESTED_WITH_HEADER_MODE_OFF").getInt(null)
+            WebSettings::class.java
+                .getMethod("setRequestedWithHeaderMode", Int::class.javaPrimitiveType)
+                .invoke(view.settings, mode)
+        }
+    }
+
+    private fun applyUserAgent(view: WebView, browserMode: Boolean) {
+        val original = defaultUserAgent ?: view.settings.userAgentString.also { defaultUserAgent = it }
+        view.settings.userAgentString = if (browserMode) browserUserAgent(original) else original
+    }
+
+    /** User-Agent обычного мобильного Chrome: без меток «; wv» и «Version/x.y». */
+    private fun browserUserAgent(original: String): String = original
+        .replace("; wv", "")
+        .replace(Regex("Version/\\d+\\.\\d+ "), "")
+
+    private fun siteClient(appContext: Context) = object : WebViewClient() {
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            updateBridge(view, url)
+            _ui.update { it.copy(url = url, loading = true, progress = 0, error = false) }
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            _ui.update {
+                it.copy(
+                    url = url,
+                    loading = false,
+                    firstLoad = false,
+                    progress = 100,
+                    canGoBack = view.canGoBack(),
+                )
+            }
+            if (isArenaHost(url)) injectScripts(view)
+            if (isGoogleHost(url)) checkGoogleBlock(view, url)
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val scheme = request.url.scheme?.lowercase(Locale.ROOT)
+            if (scheme == null || scheme in WEB_SCHEMES) return false
+            openExternally(appContext, request.url)
+            return true
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            // Отменённые загрузки (переход на другую страницу) ошибкой не считаем.
+            if (request.isForMainFrame && error.errorCode in NETWORK_ERRORS) {
+                _ui.update { it.copy(loading = false, error = true) }
+            }
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            errorResponse: WebResourceResponse,
+        ) {
+            if (request.isForMainFrame && errorResponse.statusCode == 403 && isGoogleHost(request.url.toString())) {
+                _ui.update { it.copy(googleBlocked = true) }
+            }
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            _ui.update { it.copy(url = url, canGoBack = view.canGoBack()) }
+        }
+    }
+
+    private fun siteChromeClient(appContext: Context) = object : WebChromeClient() {
+
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            _ui.update { it.copy(progress = newProgress, loading = newProgress < 100) }
+        }
+
+        override fun onShowFileChooser(
+            view: WebView,
+            callback: ValueCallback<Array<Uri>>,
+            params: FileChooserParams,
+        ): Boolean {
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = callback
+            val accept = params.acceptTypes.filter { it.contains('/') }.toTypedArray()
+            val launcher = onFileChooser
+            if (launcher == null) {
+                pendingFileCallback = null
+                callback.onReceiveValue(null)
+                return true
+            }
+            launcher(if (accept.isEmpty()) arrayOf("*/*") else accept)
+            return true
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest) {
+            if (!request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                request.deny()
+                return
+            }
+            pendingPermission?.deny()
+            pendingPermission = request
+            val launcher = onMicPermission
+            if (launcher == null) {
+                pendingPermission = null
+                request.deny()
+                return
+            }
+            launcher()
+        }
+
+        override fun onCreateWindow(
+            view: WebView,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message,
+        ): Boolean {
+            val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+            val child = WebView(view.context)
+            configure(child)
+            child.settings.userAgentString = view.settings.userAgentString
+            child.webViewClient = popupClient(appContext)
+            child.webChromeClient = object : WebChromeClient() {
+                override fun onCloseWindow(window: WebView) = closePopup()
+
+                override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+            }
+            transport.webView = child
+            resultMsg.sendToTarget()
+            closePopup()
+            _popupView.value = child
+            return true
+        }
+
+        override fun onCloseWindow(window: WebView) = closePopup()
+
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            customViewCallback?.onCustomViewHidden()
+            customViewCallback = callback
+            _customView.value = view
+        }
+
+        override fun onHideCustomView() {
+            _customView.value = null
+            customViewCallback = null
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String,
+            callback: GeolocationPermissions.Callback,
+        ) {
+            callback.invoke(origin, false, false)
+        }
+    }
+
+    private fun popupClient(appContext: Context) = object : WebViewClient() {
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val scheme = request.url.scheme?.lowercase(Locale.ROOT)
+            if (scheme == null || scheme in WEB_SCHEMES) return false
+            openExternally(appContext, request.url)
+            closePopup()
+            return true
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            if (isGoogleHost(url)) checkGoogleBlock(view, url)
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            errorResponse: WebResourceResponse,
+        ) {
+            if (request.isForMainFrame && errorResponse.statusCode == 403 && isGoogleHost(request.url.toString())) {
+                _ui.update { it.copy(googleBlocked = true) }
+            }
+        }
+    }
+
+    private fun updateBridge(view: WebView, url: String) {
+        val wanted = isArenaHost(url)
+        if (wanted == bridgeAttached) return
+        bridgeAttached = wanted
+        if (wanted) {
+            val bridge = blobBridge
+                ?: BlobDownloadBridge(view.context.applicationContext, ::notify, ::recordDiagnostic)
+                    .also { blobBridge = it }
+            view.addJavascriptInterface(bridge, BRIDGE_NAME)
+        } else {
+            view.removeJavascriptInterface(BRIDGE_NAME)
+        }
+    }
+
+    private fun notify(message: String) = _ui.update { it.copy(notice = message) }
+
+    private fun recordDiagnostic(kind: String, detail: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        synchronized(diagnosticsLog) {
+            if (diagnosticsLog.length > 4000) diagnosticsLog.setLength(0)
+            val line = "$time $kind: ${detail.take(200)}"
+            if (!diagnosticsLog.contains(line)) diagnosticsLog.append(line).append('\n')
+        }
+        when (kind) {
+            "model" -> notify("Меню выбора модели не открылось")
+            "model-empty" -> notify("Список моделей пуст: проверьте поиск в меню и «Проверку сайта»")
+            "sidebar" -> notify("Меню сайта не открылось")
+        }
+    }
+
+    /**
+     * Сведения для пункта «Проверка сайта»: состояние WebView, журнал ошибок страницы
+     * и отчёт скрипта оформления. Результат попадает в [diagnostics].
+     */
+    fun refreshDiagnostics() {
+        val view = webView
+        if (view == null) {
+            _diagnostics.value = "Страница не создана."
+            return
+        }
+        _diagnostics.value = "Собираю сведения…"
+        view.evaluateJavascript(INFO_JS) { result ->
+            val info = decodeJsString(result)
+            _diagnostics.value = buildString {
+                append(info.ifBlank { "Скрипт оформления не ответил." })
+                append("\n\nВерсия Android: ").append(Build.VERSION.RELEASE)
+                append(", WebView: ").append(webViewVersion(view))
+                append("\nАдрес: ").append(_ui.value.url)
+                val log = synchronized(diagnosticsLog) { diagnosticsLog.toString() }
+                if (log.isNotBlank()) {
+                    append("\n\nЖурнал:\n").append(log.trim().lines().takeLast(12).joinToString("\n"))
+                }
+            }
+        }
+    }
+
+    fun copyDiagnosticsToClipboard() {
+        val context = webView?.context ?: return
+        val text = _diagnostics.value.ifBlank { "Нет сведений" }
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Arena AI", text))
+        notify("Сведения скопированы")
+    }
+
+    private fun webViewVersion(view: WebView): String = runCatching {
+        WebSettings.getDefaultUserAgent(view.context).substringAfter("Chrome/", "").substringBefore(' ')
+    }.getOrDefault("неизвестно")
+
+    private fun decodeJsString(raw: String?): String {
+        if (raw.isNullOrBlank() || raw == "null") return ""
+        return runCatching {
+            if (raw.startsWith("\"")) JSONArray("[$raw]").optString(0) else raw
+        }.getOrDefault(raw)
+    }
+
+    private fun translatorSource(view: WebView): String =
+        translatorScript ?: SiteTranslator.script(view.context.assets).also { translatorScript = it }
+
+    private fun skinSource(view: WebView): String =
+        skinScript ?: SiteSkin.script(view.context.assets).also { skinScript = it }
+
+    /**
+     * Скрипты, которые выполняются в самом начале загрузки страницы: оформление Gemini
+     * и перевод на русский. Там, где такая возможность WebView недоступна, они выполняются
+     * после загрузки страницы (см. [injectScripts]).
+     */
+    private fun updateStartScript(view: WebView) {
+        startScript?.remove()
+        startScript = null
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val parts = buildList {
+            if (skinEnabled) add(skinSource(view))
+            if (translateEnabled) add(translatorSource(view))
+        }
+        if (parts.isEmpty()) return
+        val source = parts.joinToString("\n")
+        // Скрипты нужны только на страницах Arena AI; если правила не поддерживаются — для всех.
+        startScript = runCatching {
+            WebViewCompat.addDocumentStartJavaScript(view, source, ARENA_ORIGIN_RULES)
+        }.recoverCatching {
+            WebViewCompat.addDocumentStartJavaScript(view, source, emptySet())
+        }.getOrNull()
+    }
+
+    private fun injectScripts(view: WebView) {
+        if (skinEnabled) view.evaluateJavascript(skinSource(view), null)
+        injectTranslator(view)
+    }
+
+    private fun injectTranslator(view: WebView) {
+        if (!translateEnabled) return
+        view.evaluateJavascript(translatorSource(view), null)
+    }
+
+    private fun checkGoogleBlock(view: WebView, url: String) {
+        if (url.contains("disallowed_useragent", ignoreCase = true)) {
+            _ui.update { it.copy(googleBlocked = true) }
+            return
+        }
+        view.evaluateJavascript(
+            "(function(){var t=((document.body&&document.body.innerText)||'').toLowerCase();" +
+                "return t.indexOf('not be secure')>=0||t.indexOf('disallowed_useragent')>=0;})()",
+        ) { result ->
+            if (result == "true") _ui.update { it.copy(googleBlocked = true) }
+        }
+    }
+
+    private fun openExternally(context: Context, uri: Uri) {
+        val intent = runCatching { Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME) }
+            .getOrNull() ?: Intent(Intent.ACTION_VIEW, uri)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val fallback = intent.getStringExtra("browser_fallback_url")
+        runCatching { context.startActivity(intent) }.onFailure {
+            if (!fallback.isNullOrBlank()) {
+                openUrl(context, fallback)
+            } else {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun isArenaHost(url: String): Boolean {
+        val host = Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return false
+        return host == "arena.ai" || host.endsWith(".arena.ai")
+    }
+
+    private fun isGoogleHost(url: String): Boolean {
+        val host = Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return false
+        return host.endsWith("google.com") ||
+            host.endsWith("googleusercontent.com") ||
+            host.endsWith("gstatic.com")
+    }
+
+    // ---------- Скачивание файлов ----------
+
+    private fun onDownload(context: Context, url: String, contentDisposition: String?, mimeType: String?) {
+        when {
+            url.startsWith("blob:") || url.startsWith("data:") -> downloadBlob(url, mimeType)
+            url.startsWith("http://") || url.startsWith("https://") ->
+                downloadDirect(context, url, contentDisposition, mimeType)
+
+            else -> openExternally(context, Uri.parse(url))
+        }
+    }
+
+    private fun downloadDirect(
+        context: Context,
+        url: String,
+        contentDisposition: String?,
+        mimeType: String?,
+    ) {
+        // До Android 10 для записи в общую папку нужно разрешение — проще отдать ссылку браузеру.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            openUrl(context, url)
+            return
+        }
+        val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle(name)
+            .setMimeType(mimeType)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+        CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
+            ?.let { request.addRequestHeader("Cookie", it) }
+        webView?.settings?.userAgentString?.let { request.addRequestHeader("User-Agent", it) }
+        runCatching { context.getSystemService(DownloadManager::class.java).enqueue(request) }
+            .onSuccess { notify("Загрузка началась: $name") }
+            .onFailure { openUrl(context, url) }
+    }
+
+    /** WebView не умеет скачивать blob-ссылки: читаем файл скриптом и передаём в приложение по частям. */
+    private fun downloadBlob(url: String, mimeType: String?) {
+        val view = webView ?: return
+        val script = BLOB_DOWNLOAD_JS
+            .replace("%URL%", JSONObject.quote(url))
+            .replace("%MIME%", JSONObject.quote(mimeType.orEmpty()))
+        view.evaluateJavascript(script, null)
+    }
+
+    /** Мост для скачивания blob-файлов; страница вызывает его методами `ArenaAndroid.*`. */
+    private class BlobDownloadBridge(
+        private val context: Context,
+        private val onMessage: (String) -> Unit,
+        private val onDiagnostic: (String, String) -> Unit,
+    ) {
+        private var name = "arena-file"
+        private var mime = "application/octet-stream"
+        private var expected = 0
+        private var next = 0
+        private val buffer = ByteArrayOutputStream()
+
+        @JavascriptInterface
+        fun begin(name: String, mime: String, chunks: Int) {
+            this.name = safeFileName(name, mime)
+            this.mime = mime.ifBlank { "application/octet-stream" }
+            expected = chunks.coerceIn(0, 8192)
+            next = 0
+            buffer.reset()
+        }
+
+        @JavascriptInterface
+        fun chunk(index: Int, data: String) {
+            if (index != next || next >= expected) {
+                fail()
+                return
+            }
+            val decoded = runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull()
+            if (decoded == null) {
+                fail()
+                return
+            }
+            next++
+            buffer.write(decoded)
+        }
+
+        @JavascriptInterface
+        fun finish() {
+            if (next != expected) {
+                fail()
+                return
+            }
+            val bytes = buffer.toByteArray()
+            reset()
+            runCatching { saveDownload(context, name, mime, bytes) }
+                .onSuccess { saved -> onMessage("Файл сохранён: $saved") }
+                .onFailure { onMessage("Не удалось сохранить файл") }
+        }
+
+        @JavascriptInterface
+        fun failed(message: String) = fail()
+
+        /** Сообщения страницы для «Проверки сайта» (ошибки скриптов, проблемы с меню модели). */
+        @JavascriptInterface
+        fun report(kind: String, detail: String) {
+            if (kind.isBlank()) return
+            onDiagnostic(kind, detail)
+        }
+
+        private fun fail() {
+            reset()
+            onMessage("Не удалось скачать файл. Откройте сайт в браузере")
+        }
+
+        private fun reset() {
+            expected = 0
+            next = 0
+            buffer.reset()
+        }
+    }
+
+    private companion object {
+        const val BRIDGE_NAME = "ArenaAndroid"
+
+        /** Страницы, на которых выполняются скрипты оформления и перевода. */
+        val ARENA_ORIGIN_RULES = setOf("https://arena.ai", "https://*.arena.ai")
+
+        val WEB_SCHEMES = setOf("http", "https", "blob", "data", "about", "javascript")
+
+        /** Коды сетевых ошибок WebView; остальные (например, отмена загрузки) не показываем. */
+        val NETWORK_ERRORS = setOf(
+            WebViewClient.ERROR_HOST_LOOKUP,
+            WebViewClient.ERROR_CONNECT,
+            WebViewClient.ERROR_TIMEOUT,
+            WebViewClient.ERROR_IO,
+            WebViewClient.ERROR_PROXY_AUTHENTICATION,
+            WebViewClient.ERROR_AUTHENTICATION,
+            WebViewClient.ERROR_FAILED_SSL_HANDSHAKE,
+        )
+
+        /** Нажатие на кнопку меню сайта: открывает его боковую панель с историей чатов. */
+        val OPEN_SIDEBAR_JS = """
+            (function () {
+              try {
+                var button = document.querySelector(
+                  '[data-perf-target="sidebar_toggle"], button[aria-label="Open sidebar"], [data-sidebar="trigger"]'
+                );
+                if (!button) return false;
+                button.click();
+                setTimeout(function () {
+                  var panel = document.querySelector('[data-sidebar="sidebar"]');
+                  var box = panel && panel.getBoundingClientRect();
+                  if ((!box || box.height < 120) && window.ArenaAndroid && window.ArenaAndroid.report) {
+                    window.ArenaAndroid.report('sidebar', 'меню сайта не открылось');
+                  }
+                }, 600);
+                return true;
+              } catch (error) {
+                return false;
+              }
+            })();
+        """
+
+        /** Сведения из страницы для «Проверки сайта». */
+        val INFO_JS = """
+            (function () {
+              if (typeof window.__arenaGeminiSkinInfo === 'function') return window.__arenaGeminiSkinInfo();
+              var model = document.querySelector('[data-arena-role="model"]');
+              return 'Скин: нет\\n' +
+                'Кнопка модели: ' + (model ? 'да' : 'не найдена') + '\\n' +
+                'Экран: ' + window.innerWidth + '×' + window.innerHeight;
+            })();
+        """
+
+        val BLOB_DOWNLOAD_JS = """
+            (function () {
+              var bridge = window.ArenaAndroid;
+              if (!bridge) return;
+              fetch(%URL%).then(function (response) { return response.blob(); }).then(function (blob) {
+                var name = blob.name || 'arena-file';
+                var type = blob.type || %MIME% || 'application/octet-stream';
+                var reader = new FileReader();
+                reader.onload = function () {
+                  var data = String(reader.result || '');
+                  var comma = data.indexOf(',');
+                  var base64 = comma >= 0 ? data.slice(comma + 1) : '';
+                  var size = 524288;
+                  bridge.begin(name, type, Math.ceil(base64.length / size));
+                  for (var offset = 0, index = 0; offset < base64.length; offset += size, index++) {
+                    bridge.chunk(index, base64.slice(offset, offset + size));
+                  }
+                  bridge.finish();
+                };
+                reader.onerror = function () { bridge.failed('read'); };
+                reader.readAsDataURL(blob);
+              }).catch(function (error) { bridge.failed(String(error)); });
+            })();
+        """
+    }
+}
+
+private fun safeFileName(raw: String, mime: String): String {
+    val cleaned = raw.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_").trim().trim('.').take(120)
+    val base = cleaned.ifBlank { "arena-file" }
+    if (base.contains('.')) return base
+    val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
+    return "$base.$extension"
+}
+
+private fun saveDownload(context: Context, name: String, mime: String, bytes: ByteArray): String {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return DownloadsSaver.save(context, name, mime, bytes)
+    val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+    val file = File(directory, name)
+    FileOutputStream(file).use { it.write(bytes) }
+    return file.absolutePath
+}
+
+/** Сохранение в «Загрузки» через MediaStore (Android 10+), без запроса разрешений. */
+@RequiresApi(Build.VERSION_CODES.Q)
+private object DownloadsSaver {
+    fun save(context: Context, name: String, mime: String, bytes: ByteArray): String {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Arena AI")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Не удалось создать файл")
+        resolver.openOutputStream(uri)?.use { it.write(bytes) }
+            ?: throw IOException("Не удалось записать файл")
+        values.clear()
+        values.put(MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return name
+    }
+}
