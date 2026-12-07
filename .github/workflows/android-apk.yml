@@ -23,7 +23,6 @@ jobs:
       # Одна и та же подпись между запусками CI: без неё Android не даёт обновить
       # ранее установленную лабораторную сборку. Ключ и пароли лежат в секретах репозитория.
       - name: Restore debug signing key
-        if: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
         shell: bash
         env:
           KEYSTORE: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -31,6 +30,10 @@ jobs:
           KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ -z "${KEYSTORE:-}" ]; then
+            echo "Секрет DEBUG_KEYSTORE_BASE64 не задан — сборка пойдёт со стандартной debug-подписью."
+            exit 0
+          fi
           printf '%s' "$KEYSTORE" | base64 -d > app/arena-debug.jks
           {
             echo "storeFile=arena-debug.jks"
