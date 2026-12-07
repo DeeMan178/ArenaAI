@@ -50,7 +50,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -373,9 +372,7 @@ fun SiteRoute(
                     // не зависят от разметки сайта и не перекрывают текст ответа.
                     ScrollNavButtons(
                         canScrollUp = ui.canScrollUp,
-                        canScrollDown = ui.canScrollDown,
                         onUp = siteViewModel::scrollToAnswerStart,
-                        onDown = siteViewModel::scrollToEnd,
                     )
                 }
             }
@@ -734,15 +731,11 @@ private fun PopupOverlay(
 @Composable
 private fun ScrollNavButtons(
     canScrollUp: Boolean,
-    canScrollDown: Boolean,
     onUp: () -> Unit,
-    onDown: () -> Unit,
 ) {
-    // Высота считается уже без клавиатуры (imePadding выше), поэтому доли от высоты
-    // держат стрелки вне поля ввода: сверху четверть экрана, снизу — три четверти.
+    // Высота считается уже без клавиатуры (imePadding выше): стрелка стоит выше центра
+    // экрана и никогда не попадает в поле ввода.
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val up = -maxHeight * 0.26f
-        val down = maxHeight * 0.26f
         NavArrow(
             icon = Icons.Outlined.KeyboardArrowUp,
             label = "К началу ответа",
@@ -751,17 +744,7 @@ private fun ScrollNavButtons(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 6.dp)
-                .offset(y = up),
-        )
-        NavArrow(
-            icon = Icons.Outlined.KeyboardArrowDown,
-            label = "В конец чата",
-            visible = canScrollDown,
-            onClick = onDown,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 6.dp)
-                .offset(y = down),
+                .offset(y = -maxHeight * 0.26f),
         )
     }
 }

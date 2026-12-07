@@ -108,7 +108,8 @@ class SiteSkinTest {
         assertTrue(screen.contains("ScrollNavButtons("))
         assertTrue(screen.contains("NavArrow("))
         assertTrue(screen.contains("KeyboardArrowUp"))
-        assertTrue(screen.contains("KeyboardArrowDown"))
+        // Нижняя стрелка убрана: к концу чата всегда можно дотянуть пальцем.
+        assertFalse(screen.contains("KeyboardArrowDown"))
         assertTrue(screen.contains("0x8C202124"))
         // Прозрачность плавно меняется, а не прыгает.
         assertTrue(screen.contains("animateFloatAsState"))
@@ -118,9 +119,9 @@ class SiteSkinTest {
         assertTrue(viewModel.contains("SCROLL_STATE_JS"))
         assertTrue(viewModel.contains("fun startScrollWatcher()"))
         assertTrue(viewModel.contains("canScrollDown"))
-        // Стрелки выше и ниже центра, позиции считаются от высоты без клавиатуры.
+        // Стрелка выше центра, позиция считается от высоты без клавиатуры.
         assertTrue(screen.contains("BoxWithConstraints"))
-        assertTrue(screen.contains("maxHeight * 0.26f"))
+        assertTrue(screen.contains("-maxHeight * 0.26f"))
         // Подъём по ответам и прыжок вниз остались в странице.
         assertTrue(source.contains("function ascendToAnswer()"))
         assertTrue(source.contains("window.__arenaScrollToEnd"))
@@ -191,11 +192,24 @@ class SiteSkinTest {
             "scrollRemaining",
             "atTop",
             "visibleTop",
+            "turnNodes",
+            "outerOnly",
             "ascendToAnswer",
             "resetAscent",
             "readTitle",
         ).forEach { name ->
             assertTrue("В скине нет функции $name", name in defined)
         }
+    }
+
+    @Test
+    fun `answering steps over turns and not over paragraphs`() {
+        val source = script.readText()
+        // Подъём идёт по репликам диалога, иначе шаг — три строки абзаца.
+        assertTrue(source.contains("function turnNodes()"))
+        assertTrue(source.contains("var nodes = turnNodes();"))
+        assertTrue(source.contains("turnNodes().length"))
+        // Стрелка одна и только вверх.
+        assertTrue(source.contains("up: !atTop()"))
     }
 }

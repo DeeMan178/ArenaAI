@@ -486,6 +486,59 @@
     return [];
   }
 
+  /**
+   * Реплики диалога: строки, из которых собрана переписка. Разметка сайта меняется, поэтому
+   * ищем контейнер, у которого много дочерних блоков с текстом — это и есть лента сообщений.
+   * Отдельные абзацы внутри ответа репликами не считаются: иначе подъём идёт по три строки.
+   */
+  function turnNodes() {
+    var box = chatScroller();
+    if (!box || box === document.scrollingElement || box === document.documentElement) {
+      box = document.body;
+    }
+    if (!box) return [];
+
+    // Явные признаки реплики, если сайт их отдаёт.
+    var marked = box.querySelectorAll('[data-testid*="turn"], [data-turn], [class*="turn"]');
+    if (marked.length >= 2) {
+      return outerOnly(Array.prototype.filter.call(marked, function (n) {
+        return n.getBoundingClientRect().height >= 40;
+      }));
+    }
+
+    // Иначе — самый «многодетный» контейнер, где дети похожи на сообщения.
+    var best = [];
+    var all = box.querySelectorAll('div, section, li, article');
+    for (var i = 0; i < all.length; i++) {
+      var kids = all[i].children;
+      if (!kids || kids.length < 2 || kids.length > 600) continue;
+      var good = 0;
+      for (var k = 0; k < kids.length; k++) {
+        var rect = kids[k].getBoundingClientRect();
+        var text = (kids[k].innerText || '').replace(/\s+/g, ' ').trim();
+        if (rect.height >= 40 && text.length >= 12) good++;
+      }
+      // Почти все дети — содержательные блоки: это лента сообщений.
+      if (good >= 2 && good >= kids.length * 0.8 && kids.length > best.length) {
+        best = Array.prototype.slice.call(kids, 0, kids.length);
+      }
+    }
+    return best;
+  }
+
+  /** Убираем вложенные узлы: остаются только внешние блоки. */
+  function outerOnly(list) {
+    var outer = [];
+    for (var j = 0; j < list.length; j++) {
+      var nested = false;
+      for (var k = 0; k < list.length; k++) {
+        if (j !== k && list[k] !== list[j] && list[k].contains(list[j])) { nested = true; break; }
+      }
+      if (!nested) outer.push(list[j]);
+    }
+    return outer;
+  }
+
   function lastMessage() {
     var nodes = messageNodes();
     return nodes.length ? nodes[nodes.length - 1] : null;
@@ -663,7 +716,7 @@
   }
 
   function ascendToAnswer() {
-    var nodes = messageNodes();
+    var nodes = turnNodes();
     if (!nodes.length) return false;
     var limit = visibleTop();
     var now = Date.now();
@@ -678,14 +731,12 @@
 
     var target = -1;
     if (goingUp && current >= 0) {
-      // Второе нажатие: на ответ выше уже выбранного.
       target = current - 1;
     } else {
-      // Первое нажатие: ближайшее сообщение, чей верх уже скрыт над экраном.
+      // Ближайшая реплика, чей верх уже скрыт над экраном.
       for (var j = nodes.length - 1; j >= 0; j--) {
-        if (nodes[j].getBoundingClientRect().top < limit - 24) { target = j; break; }
+        if (nodes[j].getBoundingClientRect().top < limit - 8) { target = j; break; }
       }
-      // Всё видно целиком — поднимаемся на самое начало чата.
       if (target < 0) target = 0;
     }
 
@@ -794,11 +845,12 @@
    */
   window.__arenaScrollState = function () {
     try {
+      var turns = turnNodes();
       return JSON.stringify({
-        down: scrollRemaining() > 120 || GEN.active,
-        up: !atTop() || messageNodes().length > 1,
+        down: scrollRemaining() > 120,
+        up: !atTop() || turns.length > 1,
         remaining: Math.round(scrollRemaining()),
-        messages: messageNodes().length
+        messages: turns.length
       });
     } catch (error) {
       return '{"down":false,"up":false,"remaining":0,"messages":0}';
@@ -814,6 +866,7 @@
     var box = chatScroller();
     return JSON.stringify({
       messages: nodes.length,
+      turns: turnNodes().length,
       scroller: box ? (box.id || box.className || box.tagName) : 'none',
       remaining: Math.round(scrollRemaining())
     });
