@@ -226,3 +226,53 @@ jobs:
           gh api --method PATCH "repos/${GH_REPO}/git/refs/tags/latest" \
             --field sha="${RELEASE_COMMIT}" \
             --field force=true >/dev/null
+
+  # Лаборатория: постоянная ссылка на свежий APK для тестов. Отдельный pre-release
+  # `lab-latest`, чтобы не трогать релиз «последняя сборка» и стабильную версию.
+  publish-lab:
+    name: Publish lab APK
+    needs: build
+    if: github.ref == 'refs/heads/arena/734292bf-arenaai' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built APKs
+        uses: actions/download-artifact@v8
+        with:
+          name: ArenaAI-lab-${{ github.sha }}
+          path: dist
+
+      - name: Update lab GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: lab-latest
+          target_commitish: ${{ github.sha }}
+          name: Arena AI Lab — тестовая сборка
+          prerelease: true
+          body: |
+            Тестовая сборка из ветки `${{ github.ref_name }}`.
+
+            Коммит: `${{ github.sha }}`
+
+            Это **не** обновление стабильной версии: приложение ставится отдельно
+            (`ai.arena.app.lab`, «Arena AI Lab») и не заменяет установленную Arena AI.
+
+            **ArenaAI-Lab.apk** — ставить этот файл.
+          files: dist/ArenaAI-Lab.apk
+          overwrite_files: true
+          make_latest: false
+
+      - name: Point lab tag to published commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          # Первый запуск создаёт тег, следующие — переставляют на свежий коммит.
+          gh api --method PATCH "repos/${GH_REPO}/git/refs/tags/lab-latest" \
+            --field sha="${RELEASE_COMMIT}" \
+            --field force=true >/dev/null 2>&1 \
+            || gh api --method POST "repos/${GH_REPO}/git/refs" \
+                 --field ref="refs/tags/lab-latest" \
+                 --field sha="${RELEASE_COMMIT}" >/dev/null
