@@ -42,13 +42,19 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -142,6 +148,9 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private var autoScrollToAnswer = true
     /** Держать экран у конца в режиме «агент»: агент пишет много и подряд. */
     private var followAgentOutput = true
+
+    /** Опрос состояния прокрутки, пока экран сайта виден. */
+    private var scrollWatcher: CoroutineScope? = null
 
     /** Настройки сайта; null — ещё не прочитаны. */
     private var options: SiteOptions? = null
@@ -255,9 +264,42 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         )
     }
 
-    /** Пересчитать состояние стрелок: после загрузки, поворота или ответа модели. */
+    /**
+     * Пересчитать состояние стрелок. Пока экран виден, приложение раз в секунду спрашивает
+     * страницу, куда можно листать: это надёжнее JS-моста, который сайт иногда пересоздаёт.
+     */
     fun refreshScrollState() {
-        webView?.evaluateJavascript("window.__arenaScrollPing && window.__arenaScrollPing();", null)
+        val view = webView ?: return
+        view.evaluateJavascript(SCROLL_STATE_JS) { result ->
+            val json = decodeJsString(result)
+            if (json.isBlank()) return@evaluateJavascript
+            runCatching {
+                val state = JSONObject(json)
+                setScrollState(
+                    canScrollDown = state.optBoolean("down", false),
+                    canScrollUp = state.optBoolean("up", false),
+                )
+            }
+        }
+    }
+
+    /** Экран показан: включаем опрос состояния стрелок. */
+    fun startScrollWatcher() {
+        if (scrollWatcher != null) return
+        scrollWatcher = CoroutineScope(SupervisorJob() + Dispatchers.Main).apply {
+            launch {
+                while (isActive) {
+                    refreshScrollState()
+                    delay(SCROLL_POLL_MS)
+                }
+            }
+        }
+    }
+
+    /** Экран скрыт: опрос останавливаем, чтобы не тратить батарею. */
+    fun stopScrollWatcher() {
+        scrollWatcher?.cancel()
+        scrollWatcher = null
     }
 
     // ---------- Действия экрана ----------
@@ -413,6 +455,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             view.destroy()
         }
         webView = null
+        stopScrollWatcher()
         super.onCleared()
     }
 
@@ -1093,6 +1136,13 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         val ARENA_ORIGIN_RULES = setOf("https://arena.ai", "https://*.arena.ai")
 
         val WEB_SCHEMES = setOf("http", "https", "blob", "data", "about", "javascript")
+
+        /** Как часто спрашиваем страницу о состоянии прокрутки. */
+        const val SCROLL_POLL_MS = 900L
+
+        /** Состояние стрелок: страница отдаёт JSON, читаем его без JS-моста. */
+        const val SCROLL_STATE_JS =
+            "(function(){try{return window.__arenaScrollState?window.__arenaScrollState():'';}catch(e){return '';}})()"
 
         /** Коды сетевых ошибок WebView; остальные (например, отмена загрузки) не показываем. */
         val NETWORK_ERRORS = setOf(

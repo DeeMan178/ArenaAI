@@ -714,19 +714,25 @@
     return top <= 4;
   }
 
-  /** Отчёт приложению: можно ли листать вниз и вверх. */
-  function reportScrollState() {
+  /**
+   * Состояние навигации для приложения. Возвращаем JSON-строку и читаем её опросом
+   * из Kotlin: так состояние доходит даже там, где JS-мост недоступен.
+   */
+  window.__arenaScrollState = function () {
     try {
-      var down = scrollRemaining() > 120 || GEN.active;
-      var up = !atTop() || messageNodes().length > 1;
-      if (window.ArenaAndroid && typeof window.ArenaAndroid.setScrollState === 'function') {
-        window.ArenaAndroid.setScrollState(!!down, !!up);
-      }
-    } catch (error) { /* стрелки просто останутся как были */ }
-  }
+      return JSON.stringify({
+        down: scrollRemaining() > 120 || GEN.active,
+        up: !atTop() || messageNodes().length > 1,
+        remaining: Math.round(scrollRemaining()),
+        messages: messageNodes().length
+      });
+    } catch (error) {
+      return '{"down":false,"up":false,"remaining":0,"messages":0}';
+    }
+  };
 
-  /** Приложение просит пересчитать состояние — после ответа, перехода, поворота. */
-  window.__arenaScrollPing = reportScrollState;
+  /** Пересчёт по требованию (после ответа, перехода, поворота). */
+  window.__arenaScrollPing = function () { return window.__arenaScrollState(); };
 
   /** Диагностика для «Проверки сайта»: что нашлось на странице. */
   window.__arenaScrollInfo = function () {
@@ -755,40 +761,14 @@
     window.__arenaScrollToEnd();
   }
 
-  var NAV_TIMER = null;
-  function scheduleNav() {
-    if (NAV_TIMER) return;
-    NAV_TIMER = setTimeout(function () {
-      NAV_TIMER = null;
-      reportScrollState();
-    }, 250);
-  }
-
-  window.addEventListener('scroll', function () {
-    if ((window.scrollY || 0) < 8) resetAscent();
-    scheduleNav();
-  }, { passive: true });
-  document.addEventListener('scroll', function (event) {
-    try {
-      if (event.target && event.target.scrollTop !== undefined && event.target.scrollTop <= 0) resetAscent();
-    } catch (error) { /* ignore */ }
-    scheduleNav();
-  }, { capture: true, passive: true });
-  window.addEventListener('resize', scheduleNav, { passive: true });
-
   function startNav() {
-    scheduleNav();
-    setInterval(function () {
-      reportScrollState();
-      keepAgentBottom();
-    }, 900);
+    setInterval(keepAgentBottom, 900);
     if (typeof MutationObserver === 'function' && document.body) {
       try {
         new MutationObserver(function () {
           keepAgentBottom();
-          scheduleNav();
         }).observe(document.body, { childList: true, subtree: true });
-      } catch (error) { /* без наблюдателя стрелки обновятся по таймеру */ }
+      } catch (error) { /* без наблюдателя агент подтянется по таймеру */ }
     }
   }
 

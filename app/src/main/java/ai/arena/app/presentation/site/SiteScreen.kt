@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -182,8 +183,14 @@ fun SiteRoute(
     DisposableEffect(lifecycleOwner, webView) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> siteViewModel.onResume()
-                Lifecycle.Event.ON_PAUSE -> siteViewModel.onPause()
+                Lifecycle.Event.ON_RESUME -> {
+                    siteViewModel.onResume()
+                    siteViewModel.startScrollWatcher()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    siteViewModel.onPause()
+                    siteViewModel.stopScrollWatcher()
+                }
                 else -> Unit
             }
         }
@@ -736,18 +743,22 @@ private fun ScrollNavButtons(
             label = "К началу ответа",
             visible = canScrollUp,
             onClick = onUp,
+            // Выше центра экрана, но ниже шапки: не закрывает название чата.
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 14.dp, end = 8.dp),
+                .align(Alignment.CenterEnd)
+                .padding(end = 6.dp)
+                .offset(y = (-110).dp),
         )
         NavArrow(
             icon = Icons.Outlined.KeyboardArrowDown,
             label = "В конец чата",
             visible = canScrollDown,
             onClick = onDown,
+            // Ниже центра: над полем ввода, но не упирается в самый низ.
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(bottom = 96.dp, end = 8.dp),
+                .align(Alignment.CenterEnd)
+                .padding(end = 6.dp)
+                .offset(y = 110.dp),
         )
     }
 }

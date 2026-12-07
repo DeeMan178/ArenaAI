@@ -112,11 +112,15 @@ class SiteSkinTest {
         assertTrue(screen.contains("0x8C202124"))
         // Прозрачность плавно меняется, а не прыгает.
         assertTrue(screen.contains("animateFloatAsState"))
-        // Страница сообщает, куда можно листать.
-        assertTrue(source.contains("function reportScrollState()"))
-        assertTrue(source.contains("ArenaAndroid.setScrollState"))
+        // Страница отдаёт состояние, приложение опрашивает его само (мост не обязателен).
+        assertTrue(source.contains("window.__arenaScrollState"))
         assertTrue(viewModel.contains("fun setScrollState("))
+        assertTrue(viewModel.contains("SCROLL_STATE_JS"))
+        assertTrue(viewModel.contains("fun startScrollWatcher()"))
         assertTrue(viewModel.contains("canScrollDown"))
+        // Стрелки выше и ниже центра экрана.
+        assertTrue(screen.contains("offset(y = (-110).dp)"))
+        assertTrue(screen.contains("offset(y = 110.dp)"))
         // Подъём по ответам и прыжок вниз остались в странице.
         assertTrue(source.contains("function ascendToAnswer()"))
         assertTrue(source.contains("window.__arenaScrollToEnd"))
