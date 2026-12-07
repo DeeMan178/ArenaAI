@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_latest:
+        description: Replace the public latest release with this run's APK
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -177,7 +183,7 @@ jobs:
   publish-latest:
     name: Publish latest APK
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.publish_latest)
     runs-on: ubuntu-latest
     permissions:
       contents: write
