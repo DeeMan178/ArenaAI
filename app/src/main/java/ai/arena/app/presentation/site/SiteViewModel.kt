@@ -665,16 +665,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             errorResponse: WebResourceResponse,
         ) {
             if (!request.isForMainFrame) return
-            _popupError.value = "Окно не открылось: сервер ответил ${errorResponse.statusCode}"
-        }
-
-        override fun onReceivedHttpError(
-            view: WebView,
-            request: WebResourceRequest,
-            errorResponse: WebResourceResponse,
-        ) {
-            if (request.isForMainFrame && errorResponse.statusCode == 403 && isGoogleHost(request.url.toString())) {
+            if (errorResponse.statusCode == 403 && isGoogleHost(request.url.toString())) {
                 _ui.update { it.copy(googleBlocked = true) }
+                _popupError.value = "Google не пускает встроенный браузер — войдите в обычном браузере"
+            } else {
+                _popupError.value = "Окно не открылось: сервер ответил ${errorResponse.statusCode}"
             }
         }
     }
