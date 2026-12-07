@@ -66,8 +66,6 @@ data class AppSettings(
     val autoScrollToAnswer: Boolean = true,
     /** В режиме «агент» держать экран у последнего сообщения, пока агент работает. */
     val followAgentOutput: Boolean = true,
-    /** Клик по названию чата в шапке открывает быстрый выбор последних чатов. */
-    val quickChatSwitcher: Boolean = true,
 ) {
     val activeConfig: ProviderConfig
         get() = providers[activeProvider] ?: defaultProviders().getValue(activeProvider)

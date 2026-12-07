@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -18,11 +17,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,18 +50,15 @@ internal fun SiteTopBar(
     titleClickable: Boolean,
     workspaceAvailable: Boolean,
     drawerOpen: Boolean,
-    recentChats: List<SiteChat>,
-    quickSwitcher: Boolean,
     onMenu: () -> Unit,
-    onTitleClick: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
     onOpenWorkspace: () -> Unit,
     onRefresh: () -> Unit,
     onNewChat: () -> Unit,
     onAppMenu: () -> Unit,
-    onOpenRecentChat: (SiteChat) -> Unit,
-    onOpenHistory: () -> Unit,
 ) {
-    var switcherOpen by remember { mutableStateOf(false) }
+    var titleMenuOpen by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -88,12 +82,10 @@ internal fun SiteTopBar(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = titleClickable, onClick = onTitleClick)
+                    .clickable(enabled = titleClickable, onClick = { titleMenuOpen = true })
                     .semantics {
-                        contentDescription = if (titleClickable && quickSwitcher) {
-                            "$title. Переименовать чат или выбрать другой"
-                        } else if (titleClickable) {
-                            "Переименовать чат: $title"
+                        contentDescription = if (titleClickable) {
+                            "Название чата: $title. Переименовать или удалить"
                         } else {
                             title
                         }
@@ -120,32 +112,28 @@ internal fun SiteTopBar(
                     )
                 }
             }
-            if (quickSwitcher && recentChats.size > 1) {
-                Icon(
-                    imageVector = Icons.Outlined.KeyboardArrowDown,
-                    contentDescription = "Последние чаты",
-                    tint = TextSecondary,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClickLabel = "Последние чаты") { switcherOpen = true }
-                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                        .size(18.dp),
+            // Меню названия: те же действия, что на сайте, — переименовать или удалить.
+            DropdownMenu(
+                expanded = titleMenuOpen,
+                onDismissRequest = { titleMenuOpen = false },
+                containerColor = SurfaceDark,
+                shape = RoundedCornerShape(20.dp),
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Переименовать", color = TextPrimary) },
+                    onClick = {
+                        titleMenuOpen = false
+                        onRename()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Удалить чат", color = TextPrimary) },
+                    onClick = {
+                        titleMenuOpen = false
+                        onDelete()
+                    },
                 )
             }
-            RecentChatsMenu(
-                expanded = switcherOpen,
-                onDismiss = { switcherOpen = false },
-                chats = recentChats,
-                onOpen = { chat ->
-                    switcherOpen = false
-                    onOpenRecentChat(chat)
-                },
-                onOpenHistory = {
-                    switcherOpen = false
-                    onOpenHistory()
-                },
-            )
         }
         if (workspaceAvailable) {
             SiteBarButton(label = "Рабочая область Arena, файлы", onClick = onOpenWorkspace) {
@@ -256,55 +244,4 @@ private fun Dot(color: Color) {
             .size(3.5.dp)
             .background(color, RoundedCornerShape(50)),
     )
-}
-
-/** Быстрое переключение: последние чаты приложения одним касанием названия в шапке. */
-@Composable
-private fun RecentChatsMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    chats: List<SiteChat>,
-    onOpen: (SiteChat) -> Unit,
-    onOpenHistory: () -> Unit,
-) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        containerColor = SurfaceDark,
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.widthIn(max = 320.dp),
-    ) {
-        Text(
-            text = "Последние чаты",
-            style = MaterialTheme.typography.labelMedium,
-            color = TextSecondary,
-            modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 4.dp),
-        )
-        chats.forEach { chat ->
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = chat.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                onClick = { onOpen(chat) },
-            )
-        }
-        HorizontalDivider(color = ai.arena.app.presentation.theme.DividerDark)
-        DropdownMenuItem(
-            text = {
-                Text(
-                    text = "Вся история и переименование",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ai.arena.app.presentation.theme.AccentBlue,
-                )
-            },
-            onClick = onOpenHistory,
-            modifier = Modifier.height(40.dp),
-        )
-    }
 }

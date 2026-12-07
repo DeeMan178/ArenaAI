@@ -31,7 +31,6 @@ class SettingsMigrationTest {
         val settings = json.decodeFromString<AppSettings>(old)
         assertEquals(0.5f, settings.temperature)
         assertTrue(settings.autoScrollToAnswer)
-        assertTrue(settings.quickChatSwitcher)
     }
 
     @Test

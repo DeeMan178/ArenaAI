@@ -25,7 +25,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +47,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,7 +77,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -82,8 +89,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
-import kotlinx.coroutines.launch
 import java.io.File
+import kotlinx.coroutines.launch
 
 /**
  * Главный экран: сайт Arena AI внутри приложения. Весь функционал сайта — чаты, выбор моделей,
@@ -100,11 +107,11 @@ fun SiteRoute(
     showApiSections: Boolean,
     onToggleApiSections: (Boolean) -> Unit,
     onOpenApiChat: (String) -> Unit,
-    quickChatSwitcher: Boolean = true,
 ) {
     val ui by siteViewModel.ui.collectAsStateWithLifecycle()
     val customView by siteViewModel.customView.collectAsStateWithLifecycle()
     val popupView by siteViewModel.popupView.collectAsStateWithLifecycle()
+    val popupError by siteViewModel.popupError.collectAsStateWithLifecycle()
     val diagnostics by siteViewModel.diagnostics.collectAsStateWithLifecycle()
     val drawerUi by drawerViewModel.ui.collectAsStateWithLifecycle()
     val notebooks by notebooksViewModel.notebooks.collectAsStateWithLifecycle()
@@ -128,11 +135,15 @@ fun SiteRoute(
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> siteViewModel.onFilesPicked(uris) }
-    // Стандартная галерея: системный выбор фото без файлового менеджера.
+    // Стандартная галерея: системный выбор фото без файлового менеджера, сразу несколько.
     val galleryLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) siteViewModel.onFilesPicked(listOf(uri)) else siteViewModel.onFileChooserCancelled()
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_GALLERY_PICKS),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            siteViewModel.onFilesPicked(uris)
+        } else {
+            siteViewModel.onFileChooserCancelled()
+        }
     }
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture(),
@@ -271,14 +282,11 @@ fun SiteRoute(
                     title = ui.chatTitle.ifBlank { "Arena AI" },
                     titleClickable = canRenameActiveChat,
                     workspaceAvailable = ui.workspaceAvailable || isArenaAgentPage(ui.url),
-                    recentChats = ui.siteChats.take(5),
-                    quickSwitcher = quickChatSwitcher,
-                    onOpenRecentChat = { chat -> siteViewModel.openSiteChat(chat) },
-                    onOpenHistory = { siteViewModel.openSiteMenu { scope.launch { drawerState.open() } } },
                     drawerOpen = drawerState.isOpen,
                     // Основная кнопка меню — меню сайта; меню приложения — справа, в той же строке.
                     onMenu = { siteViewModel.openSiteMenu { scope.launch { drawerState.open() } } },
-                    onTitleClick = siteViewModel::openChatRename,
+                    onRename = siteViewModel::openChatRename,
+                    onDelete = siteViewModel::deleteCurrentChat,
                     onOpenWorkspace = siteViewModel::openWorkspace,
                     onRefresh = siteViewModel::reload,
                     onNewChat = siteViewModel::newChat,
@@ -350,6 +358,14 @@ fun SiteRoute(
                             onOpenInBrowser = { openUrl(context, ui.url) },
                         )
                     }
+                    // Стрелки навигации: живут в приложении, а не в странице, поэтому
+                    // не зависят от разметки сайта и не перекрывают текст ответа.
+                    ScrollNavButtons(
+                        canScrollUp = ui.canScrollUp,
+                        canScrollDown = ui.canScrollDown,
+                        onUp = siteViewModel::scrollToAnswerStart,
+                        onDown = siteViewModel::scrollToEnd,
+                    )
                 }
             }
         }
@@ -383,7 +399,12 @@ fun SiteRoute(
         // Всплывающее окно: выбор аккаунта Google или ссылка, открытая в новой вкладке.
         popupView?.let { popup ->
             key(popup) {
-                PopupOverlay(view = popup, onClose = siteViewModel::closePopup)
+                PopupOverlay(
+                    view = popup,
+                    error = popupError,
+                    onOpenInBrowser = siteViewModel::openPopupInBrowser,
+                    onClose = siteViewModel::closePopup,
+                )
             }
         }
 
@@ -602,7 +623,12 @@ fun SiteRoute(
 }
 
 @Composable
-private fun PopupOverlay(view: WebView, onClose: () -> Unit) {
+private fun PopupOverlay(
+    view: WebView,
+    error: String?,
+    onOpenInBrowser: () -> Unit,
+    onClose: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -623,30 +649,142 @@ private fun PopupOverlay(view: WebView, onClose: () -> Unit) {
                 text = "Arena AI",
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary,
-                modifier = Modifier.padding(start = 4.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 4.dp),
             )
+            TextButton(onClick = onOpenInBrowser) {
+                Text("В браузере", color = AccentBlue)
+            }
         }
-        AndroidView(
-            factory = { ctx ->
-                FrameLayout(ctx).apply {
-                    addView(
-                        view,
-                        FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                        ),
+        Box(modifier = Modifier.weight(1f)) {
+            AndroidView(
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        addView(
+                            view,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                    }
+                },
+                onRelease = { holder -> holder.removeAllViews() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            )
+            // Окно не открылось (коннектор, сбой страницы) — говорим причину и даём выход.
+            error?.let { message ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Graphite)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudOff,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(40.dp),
                     )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = onOpenInBrowser,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentBlue,
+                            contentColor = Color(0xFF062E6F),
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Text("Открыть в браузере")
+                    }
                 }
-            },
-            onRelease = { holder -> holder.removeAllViews() },
+            }
+        }
+    }
+}
+
+/**
+ * Плавающие стрелки у правого края поверх сайта: вверх — к началу ответа (повторные
+ * нажатия ведут выше), вниз — к концу чата. Полупрозрачные и с мягкой тенью, чтобы
+ * не мешать читать; появляются только когда листать действительно есть куда.
+ */
+@Composable
+private fun ScrollNavButtons(
+    canScrollUp: Boolean,
+    canScrollDown: Boolean,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavArrow(
+            icon = Icons.Outlined.KeyboardArrowUp,
+            label = "К началу ответа",
+            visible = canScrollUp,
+            onClick = onUp,
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding(),
+                .align(Alignment.TopEnd)
+                .padding(top = 14.dp, end = 8.dp),
+        )
+        NavArrow(
+            icon = Icons.Outlined.KeyboardArrowDown,
+            label = "В конец чата",
+            visible = canScrollDown,
+            onClick = onDown,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(bottom = 96.dp, end = 8.dp),
         )
     }
 }
+
+@Composable
+private fun NavArrow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 0.6f else 0f,
+        animationSpec = tween(220),
+        label = "arrow",
+    )
+    if (alpha <= 0.01f) return
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .graphicsLayer { this.alpha = alpha }
+            .background(Color(0x8C202124), RoundedCornerShape(50))
+            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(50))
+            .clip(RoundedCornerShape(50))
+            .clickable(onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color(0xEBEBECF0),
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+/** Сколько фото можно выбрать из галереи за один раз. */
+private const val MAX_GALLERY_PICKS = 10
 
 private fun isArenaChatPage(url: String): Boolean {
     val path = SiteRoutes.pathOf(url)

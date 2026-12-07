@@ -399,44 +399,91 @@
   // и исчезает, когда ответ закончен. Её появление и исчезновение — сигнал.
 
   var STOP_TEXT = /^(stop|stop generation|остановить|остановить генерацию|стоп)$/i;
-  var MESSAGE_SELECTOR = '[data-evaluation-user-message], [data-message-author-role], [data-testid*="message"], .prose';
 
-  function stopButton() {
-    var buttons = document.querySelectorAll('#chat-area button, main button');
-    for (var i = 0; i < buttons.length; i++) {
-      var text = (buttons[i].textContent || '').replace(/\s+/g, ' ').trim();
-      if (!text || text.length > 40) continue;
-      if (STOP_TEXT.test(text)) return buttons[i];
-      var label = buttons[i].getAttribute('aria-label') || '';
-      if (label && STOP_TEXT.test(label.trim())) return buttons[i];
+  /**
+   * Сообщения чата. Разметка сайта меняется, поэтому перебираем несколько признаков:
+   * сначала точные атрибуты, затем крупные блоки внутри прокручиваемой области чата.
+   */
+  var MESSAGE_SELECTORS = [
+    '[data-message-author-role]',
+    '[data-evaluation-user-message]',
+    '[data-testid*="message"]',
+    '[data-message-id]',
+    'article',
+    '.prose',
+    '[class*="markdown"]',
+    '[class*="message"]'
+  ];
+
+  /** Сколько всего прокрутки в элементе. */
+  function scrollableBox(el) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    try {
+      var style = getComputedStyle(el);
+      return el.scrollHeight > el.clientHeight + 24 &&
+        (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay');
+    } catch (error) {
+      return false;
     }
-    return null;
   }
 
-  /** Прячем липкую кнопку «вниз», пока экран едет к началу ответа. */
-  function setAutoScrolling(on) {
-    try {
-      var buttons = document.querySelectorAll('#chat-area button, main button');
-      for (var i = 0; i < buttons.length; i++) {
-        var label = (buttons[i].getAttribute('aria-label') || '').toLowerCase();
-        if (label.indexOf('scroll to bottom') >= 0 || label.indexOf('прокрутить вниз') >= 0) {
-          buttons[i].style.visibility = on ? 'hidden' : '';
-        }
+  /** Главная прокручиваемая область чата: ищем по высоте содержимого, а не по id. */
+  function chatScroller() {
+    var best = null;
+    var bestScore = 0;
+    var areas = document.querySelectorAll('main, #chat-area, [role="main"], [class*="scroll"], [class*="chat"]');
+    for (var i = 0; i < areas.length; i++) {
+      var el = areas[i];
+      if (!scrollableBox(el)) continue;
+      var score = el.scrollHeight;
+      if (el.id === 'chat-area' || el.getAttribute('role') === 'main' || el.tagName === 'MAIN') score += 10000;
+      if (score > bestScore) {
+        best = el;
+        bestScore = score;
       }
-    } catch (error) {
-      /* оформление сайта важнее */
     }
+    if (best) return best;
+    var doc = document.scrollingElement || document.documentElement;
+    return doc;
+  }
+
+  /** Все контейнеры, которые надо прокрутить, чтобы сообщение встало к верху. */
+  function scrollContainers(node) {
+    var containers = [];
+    for (var el = node && node.parentElement; el; el = el.parentElement) {
+      if (scrollableBox(el)) containers.push(el);
+    }
+    var main = chatScroller();
+    if (main && containers.indexOf(main) < 0) containers.unshift(main);
+    var doc = document.scrollingElement || document.documentElement;
+    if (containers.indexOf(doc) < 0) containers.push(doc);
+    return containers;
   }
 
   /** Сообщения страницы в порядке появления (сверху вниз). */
   function messageNodes() {
-    var nodes = document.querySelectorAll(MESSAGE_SELECTOR);
-    var result = [];
-    for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i].closest('form, nav, aside')) continue;
-      result.push(nodes[i]);
+    for (var s = 0; s < MESSAGE_SELECTORS.length; s++) {
+      var nodes = document.querySelectorAll(MESSAGE_SELECTORS[s]);
+      var result = [];
+      for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        if (node.closest('form, nav, aside, header, footer')) continue;
+        // Слишком мелкие блоки — это подписи и иконки, а не сообщения.
+        if (node.getBoundingClientRect().height < 24) continue;
+        result.push(node);
+      }
+      // Оставляем только внешние блоки: вложенные куски того же сообщения не нужны.
+      var outer = [];
+      for (var j = 0; j < result.length; j++) {
+        var nested = false;
+        for (var k = 0; k < result.length; k++) {
+          if (j !== k && result[k] !== result[j] && result[k].contains(result[j])) { nested = true; break; }
+        }
+        if (!nested) outer.push(result[j]);
+      }
+      if (outer.length >= 2) return outer;
     }
-    return result;
+    return [];
   }
 
   function lastMessage() {
@@ -444,23 +491,18 @@
     return nodes.length ? nodes[nodes.length - 1] : null;
   }
 
-  /** Прокрутка всех контейнеров так, чтобы верх сообщения оказался у верхнего края экрана. */
+  /** Прокрутка так, чтобы верх сообщения оказался у верхнего края экрана. */
   function scrollToMessageTop(node) {
     if (!node) return false;
-    var rect = node.getBoundingClientRect();
-    var delta = rect.top - 8;
-    var containers = [];
-    for (var el = node.parentElement; el; el = el.parentElement) {
-      var style = getComputedStyle(el);
-      if (el.scrollHeight > el.clientHeight &&
-          (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay')) {
-        containers.push(el);
-      }
-    }
-    containers.push(document.scrollingElement || document.documentElement);
     var moved = false;
+    var containers = scrollContainers(node);
     for (var i = 0; i < containers.length; i++) {
       var box = containers[i];
+      var rect = node.getBoundingClientRect();
+      var boxTop = box === document.scrollingElement || box === document.documentElement
+        ? 0
+        : box.getBoundingClientRect().top;
+      var delta = rect.top - boxTop - 8;
       var before = box.scrollTop;
       box.scrollTop = before + delta;
       if (Math.abs(box.scrollTop - before) > 1) moved = true;
@@ -649,126 +691,61 @@
     }
   }
 
-  // ---------- Плавающие стрелки: вверх к ответу и вниз к концу чата ----------
+  // ---------- Состояние прокрутки для стрелок приложения ----------
   //
-  // Кнопки живут внутри страницы, а не в Compose: так они не перекрывают текст — держатся
-  // в полях по краям и скрываются, когда ответ занимает весь экран. Полупрозрачные,
-  // с мягкой тенью и размытием, чтобы не мешать читать.
+  // Кнопки рисует само приложение (Compose) поверх WebView: так они не зависят от разметки
+  // сайта и не перекрывают текст. Скрипт лишь сообщает, есть ли куда листать, и умеет
+  // прокручивать страницу по команде.
 
-  function isAgentMode() {
-    var path = (location.pathname || '').replace(/\/+$/g, '') || '/';
-    return path === '/agent' || path.indexOf('/agent/') === 0;
-  }
-
-  var NAV_STYLE_ID = 'arena-scroll-nav-style';
-
-  function navStyles() {
-    if (document.getElementById(NAV_STYLE_ID)) return;
-    var parent = document.head || document.documentElement;
-    if (!parent) return;
-    var style = document.createElement('style');
-    style.id = NAV_STYLE_ID;
-    style.textContent = [
-      '.arena-nav-btn{position:fixed;z-index:2147482000;width:40px;height:40px;border-radius:9999px;',
-      'display:flex;align-items:center;justify-content:center;cursor:pointer;',
-      'background:rgba(32,33,36,.55);border:1px solid rgba(255,255,255,.14);',
-      'color:rgba(235,236,240,.92);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);',
-      'box-shadow:0 4px 16px rgba(0,0,0,.35);opacity:.55;transition:opacity .18s ease,transform .18s ease;',
-      '-webkit-tap-highlight-color:transparent;touch-action:manipulation;',
-      'right:max(10px, env(safe-area-inset-right));}',
-      '.arena-nav-btn:active{transform:scale(.92);opacity:.95;}',
-      '.arena-nav-btn.arena-nav-hidden{opacity:0;pointer-events:none;transform:scale(.85);}',
-      '.arena-nav-btn svg{width:20px;height:20px;display:block;}',
-      '.arena-nav-up{top:calc(env(safe-area-inset-top, 0px) + 56px);}',
-      '.arena-nav-down{bottom:calc(env(safe-area-inset-bottom, 0px) + 96px);}'
-    ].join('');
-    parent.appendChild(style);
-  }
-
-  var UP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" ' +
-    'stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
-  var DOWN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" ' +
-    'stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
-
-  function makeNavButton(kind, label, onClick) {
-    var button = document.createElement('div');
-    button.className = 'arena-nav-btn arena-nav-' + kind;
-    button.setAttribute('role', 'button');
-    button.setAttribute('aria-label', label);
-    button.innerHTML = kind === 'up' ? UP_ICON : DOWN_ICON;
-    button.addEventListener('click', function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-      onClick();
-    }, { passive: false });
-    return button;
-  }
-
-  var NAV = { installed: false, up: null, down: null, timer: null };
-
-  function ensureNav() {
-    if (NAV.installed || !document.body) return;
-    navStyles();
-    NAV.up = makeNavButton('up', 'К началу ответа', function () {
-      if (!ascendToAnswer()) {
-        // Выше ответов нет — просто в начало чата.
-        var nodes = messageNodes();
-        if (nodes.length && scrollToMessageTop(nodes[0])) return;
-        var doc = document.scrollingElement || document.documentElement;
-        if (doc) doc.scrollTop = 0;
-      }
-    });
-    NAV.down = makeNavButton('down', 'В конец чата', function () {
-      window.__arenaScrollToEnd();
-    });
-    document.body.appendChild(NAV.up);
-    document.body.appendChild(NAV.down);
-    NAV.installed = true;
-  }
-
-  /** Стрелка вниз — только когда внизу есть что смотреть; вверх скрываем у самого верха. */
-  function updateNav() {
-    try {
-      ensureNav();
-      if (!NAV.installed) return;
-      var doc = document.scrollingElement || document.documentElement;
-      var panels = document.querySelectorAll('#chat-area, main');
-      var box = panels.length ? panels[panels.length - 1] : doc;
-      var scroller = doc;
-      for (var i = 0; i < panels.length; i++) {
-        var style = getComputedStyle(panels[i]);
-        if (panels[i].scrollHeight > panels[i].clientHeight &&
-            (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay')) {
-          scroller = panels[i];
-          break;
-        }
-      }
-      var remaining = (scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight : 0);
-      var atTop = (scroller ? scroller.scrollTop : 0) <= 4 && (window.scrollY || 0) <= 4;
-      var generating = GEN.active;
-      if (NAV.down) NAV.down.classList.toggle('arena-nav-hidden', remaining < 120 || generating);
-      if (NAV.up) NAV.up.classList.toggle('arena-nav-hidden', atTop && !generating);
-    } catch (error) {
-      /* стрелки не должны ломать страницу */
+  function scrollRemaining() {
+    var box = chatScroller();
+    if (!box) return 0;
+    if (box === document.scrollingElement || box === document.documentElement) {
+      return Math.max(0, document.documentElement.scrollHeight - window.scrollY - window.innerHeight);
     }
+    return Math.max(0, box.scrollHeight - box.scrollTop - box.clientHeight);
   }
 
+  function atTop() {
+    var box = chatScroller();
+    var top = box === document.scrollingElement || box === document.documentElement
+      ? (window.scrollY || 0)
+      : box.scrollTop;
+    return top <= 4;
+  }
+
+  /** Отчёт приложению: можно ли листать вниз и вверх. */
+  function reportScrollState() {
+    try {
+      var down = scrollRemaining() > 120 || GEN.active;
+      var up = !atTop() || messageNodes().length > 1;
+      if (window.ArenaAndroid && typeof window.ArenaAndroid.setScrollState === 'function') {
+        window.ArenaAndroid.setScrollState(!!down, !!up);
+      }
+    } catch (error) { /* стрелки просто останутся как были */ }
+  }
+
+  /** Приложение просит пересчитать состояние — после ответа, перехода, поворота. */
+  window.__arenaScrollPing = reportScrollState;
+
+  /** Диагностика для «Проверки сайта»: что нашлось на странице. */
+  window.__arenaScrollInfo = function () {
+    var nodes = messageNodes();
+    var box = chatScroller();
+    return JSON.stringify({
+      messages: nodes.length,
+      scroller: box ? (box.id || box.className || box.tagName) : 'none',
+      remaining: Math.round(scrollRemaining())
+    });
+  };
+
+  var NAV_TIMER = null;
   function scheduleNav() {
-    if (NAV.timer) return;
-    NAV.timer = setTimeout(function () {
-      NAV.timer = null;
-      updateNav();
-    }, 200);
-  }
-
-  /**
-   * Режим «агент»: пока агент работает, экран остаётся внизу и подтягивается к каждому
-   * новому сообщению — не нужно постоянно прокручивать вручную.
-   */
-  function keepAgentBottom() {
-    if (window.__arenaFollowAgent === false) return;
-    if (!isAgentMode() || !GEN.active) return;
-    window.__arenaScrollToEnd();
+    if (NAV_TIMER) return;
+    NAV_TIMER = setTimeout(function () {
+      NAV_TIMER = null;
+      reportScrollState();
+    }, 250);
   }
 
   window.addEventListener('scroll', function () {
@@ -784,13 +761,12 @@
   window.addEventListener('resize', scheduleNav, { passive: true });
 
   function startNav() {
-    ensureNav();
     scheduleNav();
     setInterval(function () {
-      updateNav();
+      reportScrollState();
       keepAgentBottom();
     }, 900);
-    if (typeof MutationObserver === 'function') {
+    if (typeof MutationObserver === 'function' && document.body) {
       try {
         new MutationObserver(function () {
           keepAgentBottom();

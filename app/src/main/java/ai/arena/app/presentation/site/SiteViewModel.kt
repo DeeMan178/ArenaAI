@@ -85,6 +85,10 @@ data class SiteUiState(
     val workspaceAvailable: Boolean = false,
     /** Список чатов с сайта (из его боковой панели) для быстрого переключения. */
     val siteChats: List<SiteChat> = emptyList(),
+    /** Внизу страницы есть непрочитанное — показываем стрелку «вниз». */
+    val canScrollDown: Boolean = false,
+    /** Выше есть что смотреть — показываем стрелку «вверх». */
+    val canScrollUp: Boolean = false,
     /** Google отказал во входе из встроенного браузера. */
     val googleBlocked: Boolean = false,
     val notice: String? = null,
@@ -107,6 +111,14 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     /** Всплывающее окно (вход через Google, ссылки в новой вкладке). */
     private val _popupView = MutableStateFlow<WebView?>(null)
     val popupView: StateFlow<WebView?> = _popupView.asStateFlow()
+
+    /** Окно сайта не загрузилось: показываем причину и выход в браузер. */
+    private val _popupError = MutableStateFlow<String?>(null)
+    val popupError: StateFlow<String?> = _popupError.asStateFlow()
+
+    /** Адрес окна: по нему открываем страницу в обычном браузере, если WebView её не тянет. */
+    private val _popupUrl = MutableStateFlow("")
+    val popupUrl: StateFlow<String> = _popupUrl.asStateFlow()
 
     private val _diagnostics = MutableStateFlow("")
     /** Текст пункта «Проверка сайта». */
@@ -219,15 +231,33 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         SiteInfoParser.absoluteUrl(chat.href)?.let(::open)
     }
 
-    /** Перемотка к началу последнего ответа (кнопка в меню приложения). */
+    /** Перемотка к началу ответа; повторные вызовы поднимают на ответ выше. */
     fun scrollToAnswerStart() {
-        webView?.evaluateJavascript(
+        val view = webView ?: return
+        view.evaluateJavascript(
             "window.__arenaScrollToAnswer ? String(window.__arenaScrollToAnswer()) : 'nostart'",
         ) { result ->
-            if (result?.contains("false") == true) {
-                notify("Не удалось найти начало ответа — прокрутите вручную")
+            when {
+                result == null || result.contains("nostart") ->
+                    notify("Страница ещё не готова — попробуйте через секунду")
+                result.contains("false") ->
+                    notify("Выше ответов нет — это начало чата")
             }
         }
+    }
+
+    /** Вниз к концу чата: стрелка у нижнего края экрана. */
+    fun scrollToEnd() {
+        webView?.evaluateJavascript(
+            "window.__arenaScrollToEnd ? String(window.__arenaScrollToEnd()) : 'false'; " +
+                "window.__arenaScrollPing && window.__arenaScrollPing();",
+            null,
+        )
+    }
+
+    /** Пересчитать состояние стрелок: после загрузки, поворота или ответа модели. */
+    fun refreshScrollState() {
+        webView?.evaluateJavascript("window.__arenaScrollPing && window.__arenaScrollPing();", null)
     }
 
     // ---------- Действия экрана ----------
@@ -263,6 +293,17 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     /** Открывает штатное действие переименования активного чата на сайте Arena. */
     fun openChatRename() {
         runHeaderAction("openRename", "Не удалось открыть переименование чата Arena")
+    }
+
+    /**
+     * Удаление текущего чата — штатным действием сайта. Если его не нашлось, показываем
+     * пользователю, что удалить можно через меню сайта, а не молча ничего не делаем.
+     */
+    fun deleteCurrentChat() {
+        runHeaderAction(
+            "deleteChat",
+            "Не удалось удалить чат: откройте меню сайта слева и удалите его там",
+        )
     }
 
     /** Открывает штатную рабочую область Arena с файлами, если она доступна на странице. */
@@ -352,6 +393,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     fun closePopup() {
         val child = _popupView.value ?: return
         _popupView.value = null
+        _popupError.value = null
         // Страница вызывает window.close() из колбэка самого окна — уничтожаем его после колбэка.
         Handler(Looper.getMainLooper()).post {
             (child.parent as? ViewGroup)?.removeView(child)
@@ -537,6 +579,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             val child = WebView(view.context)
             configure(child)
             child.settings.userAgentString = view.settings.userAgentString
+            // Окно сайта (скачать APK, подключить коннектор) тоже умеет скачивать файлы:
+            // без этого клик по ссылке оставлял пустой чёрный экран.
+            child.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                onDownload(appContext, url, contentDisposition, mimeType)
+            }
             child.webViewClient = popupClient(appContext)
             child.webChromeClient = object : WebChromeClient() {
                 override fun onCloseWindow(window: WebView) = closePopup()
@@ -546,6 +593,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             transport.webView = child
             resultMsg.sendToTarget()
             closePopup()
+            _popupError.value = null
+            _popupUrl.value = ""
             _popupView.value = child
             return true
         }
@@ -581,8 +630,42 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             return true
         }
 
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            _popupUrl.value = url
+            _popupError.value = null
+        }
+
         override fun onPageFinished(view: WebView, url: String) {
+            _popupUrl.value = url
             if (isGoogleHost(url)) checkGoogleBlock(view, url)
+            // Пустая страница вместо коннектора — почти всегда отказ «браузер не поддерживается».
+            view.evaluateJavascript(
+                "(function(){var b=document.body;return b?((b.innerText||'').trim().length<40" +
+                    "&&!document.querySelector('iframe,video,canvas')):true;})()",
+            ) { empty ->
+                if (empty == "true") {
+                    _popupError.value =
+                        "Окно открылось пустым — страница не поддерживает встроенный браузер."
+                }
+            }
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            if (!request.isForMainFrame) return
+            _popupError.value = "Окно не загрузилось: ${error.description}"
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            errorResponse: WebResourceResponse,
+        ) {
+            if (!request.isForMainFrame) return
+            _popupError.value = "Окно не открылось: сервер ответил ${errorResponse.statusCode}"
         }
 
         override fun onReceivedHttpError(
@@ -594,6 +677,19 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                 _ui.update { it.copy(googleBlocked = true) }
             }
         }
+    }
+
+    /** Открыть окно сайта в обычном браузере: запасной путь для коннекторов. */
+    fun openPopupInBrowser() {
+        val url = _popupUrl.value
+        if (url.isBlank()) {
+            notify("Страница ещё не загрузилась")
+            return
+        }
+        val context = webView?.context ?: return
+        closePopup()
+        notify("Открываю в браузере")
+        runCatching { openUrl(context, url) }
     }
 
     private fun updateBridge(view: WebView, url: String) {
@@ -609,6 +705,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                     onChatTitle = ::setChatTitle,
                     onWorkspaceAvailable = ::setWorkspaceAvailable,
                     onChats = { raw -> _ui.update { it.copy(siteChats = SiteInfoParser.parseChats(raw)) } },
+                    onScrollState = ::setScrollState,
                 ).also { androidBridge = it }
             view.addJavascriptInterface(bridge, BRIDGE_NAME)
         } else {
@@ -632,6 +729,16 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         """.trimIndent()
         view.evaluateJavascript(script) { result ->
             if (result?.trim() != "true") notify(unavailableMessage)
+        }
+    }
+
+    private fun setScrollState(canScrollDown: Boolean, canScrollUp: Boolean) {
+        _ui.update { state ->
+            if (state.canScrollDown == canScrollDown && state.canScrollUp == canScrollUp) {
+                state
+            } else {
+                state.copy(canScrollDown = canScrollDown, canScrollUp = canScrollUp)
+            }
         }
     }
 
@@ -712,16 +819,25 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             return
         }
         _diagnostics.value = "Собираю сведения…"
-        view.evaluateJavascript(INFO_JS) { result ->
-            val info = decodeJsString(result)
-            _diagnostics.value = buildString {
-                append(info.ifBlank { "Скрипт оформления не ответил." })
-                append("\n\nВерсия Android: ").append(Build.VERSION.RELEASE)
-                append(", WebView: ").append(webViewVersion(view))
-                append("\nАдрес: ").append(_ui.value.url)
-                val log = synchronized(diagnosticsLog) { diagnosticsLog.toString() }
-                if (log.isNotBlank()) {
-                    append("\n\nЖурнал:\n").append(log.trim().lines().takeLast(12).joinToString("\n"))
+        // Второй отчёт — навигация: сколько сообщений нашлось и куда можно листать.
+        view.evaluateJavascript("window.__arenaScrollInfo ? window.__arenaScrollInfo() : ''") { scrollRaw ->
+            val scrollInfo = decodeJsString(scrollRaw)
+            view.evaluateJavascript(INFO_JS) { result ->
+                val info = decodeJsString(result)
+                _diagnostics.value = buildString {
+                    append(info.ifBlank { "Скрипт оформления не ответил." })
+                    if (scrollInfo.isNotBlank()) {
+                        append("\n\nНавигация: ").append(scrollInfo)
+                            .append("\nСтрелки: вниз=").append(_ui.value.canScrollDown)
+                            .append(", вверх=").append(_ui.value.canScrollUp)
+                    }
+                    append("\n\nВерсия Android: ").append(Build.VERSION.RELEASE)
+                    append(", WebView: ").append(webViewVersion(view))
+                    append("\nАдрес: ").append(_ui.value.url)
+                    val log = synchronized(diagnosticsLog) { diagnosticsLog.toString() }
+                    if (log.isNotBlank()) {
+                        append("\n\nЖурнал:\n").append(log.trim().lines().takeLast(12).joinToString("\n"))
+                    }
                 }
             }
         }
@@ -888,6 +1004,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         private val onChatTitle: (String) -> Unit,
         private val onWorkspaceAvailable: (Boolean) -> Unit,
         private val onChats: (String) -> Unit,
+        private val onScrollState: (Boolean, Boolean) -> Unit,
     ) {
         private var name = "arena-file"
         private var mime = "application/octet-stream"
@@ -956,6 +1073,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             if (json.isBlank()) return
             onChats(json)
         }
+
+        /** Есть ли куда листать вниз и вверх: от этого зависят плавающие стрелки. */
+        @JavascriptInterface
+        fun setScrollState(canScrollDown: Boolean, canScrollUp: Boolean) =
+            onScrollState(canScrollDown, canScrollUp)
 
         private fun fail() {
             reset()

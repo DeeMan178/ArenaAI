@@ -449,13 +449,6 @@ fun SettingsRoute(
                                 viewModel.updateSettings { it.copy(followAgentOutput = value) }
                             },
                         )
-                        SwitchRow(
-                            label = "Быстрый выбор чатов по нажатию на название",
-                            checked = settings.quickChatSwitcher,
-                            onCheckedChange = { value ->
-                                viewModel.updateSettings { it.copy(quickChatSwitcher = value) }
-                            },
-                        )
                     }
                 }
 

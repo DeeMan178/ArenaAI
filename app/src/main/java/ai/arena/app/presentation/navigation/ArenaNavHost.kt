@@ -103,7 +103,6 @@ fun ArenaNavHost(container: AppContainer) {
                     chatViewModel.openChat(id)
                     navController.navigate(Routes.CHAT) { launchSingleTop = true }
                 },
-                quickChatSwitcher = settingsUi.settings.quickChatSwitcher,
             )
         }
         composable(Routes.CHAT) {

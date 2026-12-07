@@ -140,6 +140,39 @@
     return true;
   }
 
+  /**
+   * Удаление текущего чата: на Arena это пункт в меню названия. Открываем то же меню,
+   * что и при переименовании, и ищем в нём пункт удаления.
+   */
+  function deleteChat() {
+    var menu = document.querySelector('[role="menu"]');
+    if (menu && clickDeleteItem(menu)) return true;
+    if (!openRename()) return false;
+    var started = Date.now();
+    var wait = function () {
+      var opened = document.querySelector('[role="menu"]');
+      if (opened && clickDeleteItem(opened)) return;
+      if (Date.now() - started < 1500) return setTimeout(wait, 120);
+    };
+    setTimeout(wait, 120);
+    return true;
+  }
+
+  function clickDeleteItem(scope) {
+    var pattern = /^(delete|delete chat|удалить|удалить чат)$/i;
+    var items = scope.querySelectorAll('[role="menuitem"], button, li, div');
+    for (var i = 0; i < items.length; i++) {
+      var text = (items[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (pattern.test(text)) {
+        if (typeof items[i].click === 'function') {
+          items[i].click();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function openWorkspace() {
     var control = findWorkspaceControl();
     if (!control || typeof control.click !== 'function') return false;
@@ -149,7 +182,8 @@
 
   window.__arenaNativeChatHeaderActions = {
     openRename: openRename,
-    openWorkspace: openWorkspace
+    openWorkspace: openWorkspace,
+    deleteChat: deleteChat
   };
 
   function readTitle() {

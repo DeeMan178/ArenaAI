@@ -97,23 +97,40 @@ class SiteSkinTest {
     }
 
     @Test
-    fun `floating arrows ascend through answers and jump to bottom`() {
+    fun `scroll arrows live in compose and report state from the page`() {
         val source = script.readText()
-        // Кнопки живут в странице: полупрозрачные, скрываются, когда смотреть некуда.
-        assertTrue(source.contains("arena-nav-btn"))
-        assertTrue(source.contains("arena-nav-up"))
-        assertTrue(source.contains("arena-nav-down"))
-        assertTrue(source.contains("arena-nav-hidden"))
-        assertTrue(source.contains("backdrop-filter"))
-        // Приватность чтения: кнопки не перекрывают текст — держатся в полях по краям.
-        assertTrue(source.contains("position:fixed"))
-        assertTrue(source.contains("env(safe-area-inset-bottom"))
-        // Подъём по ответам: каждое нажатие — на один ответ выше.
+        val screen = File("src/main/java/ai/arena/app/presentation/site/SiteScreen.kt").readText()
+        val viewModel = File(
+            "src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt",
+        ).readText()
+
+        // Кнопки рисует приложение: полупрозрачные, появляются по состоянию со страницы.
+        assertTrue(screen.contains("ScrollNavButtons("))
+        assertTrue(screen.contains("NavArrow("))
+        assertTrue(screen.contains("KeyboardArrowUp"))
+        assertTrue(screen.contains("KeyboardArrowDown"))
+        assertTrue(screen.contains("0x8C202124"))
+        // Прозрачность плавно меняется, а не прыгает.
+        assertTrue(screen.contains("animateFloatAsState"))
+        // Страница сообщает, куда можно листать.
+        assertTrue(source.contains("function reportScrollState()"))
+        assertTrue(source.contains("ArenaAndroid.setScrollState"))
+        assertTrue(viewModel.contains("fun setScrollState("))
+        assertTrue(viewModel.contains("canScrollDown"))
+        // Подъём по ответам и прыжок вниз остались в странице.
         assertTrue(source.contains("function ascendToAnswer()"))
-        assertTrue(source.contains("ASCEND.index - 1"))
-        assertTrue(source.contains("window.__arenaResetAscent"))
-        // Вниз — к концу чата.
         assertTrue(source.contains("window.__arenaScrollToEnd"))
+        assertTrue(source.contains("function scrollToMessageTop("))
+    }
+
+    @Test
+    fun `message lookup does not depend on one outdated selector`() {
+        val source = script.readText()
+        assertTrue(source.contains("var MESSAGE_SELECTORS"))
+        assertTrue(source.contains("[data-message-author-role]"))
+        assertTrue(source.contains("function chatScroller()"))
+        assertTrue(source.contains("function scrollContainers(node)"))
+        assertTrue(source.contains("window.__arenaScrollInfo"))
     }
 
     @Test
