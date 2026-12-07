@@ -74,7 +74,9 @@ jobs:
         shell: bash
         run: |
           set +e
-          gradle --no-daemon --stacktrace assembleDebug > build.log 2>&1
+          # Номер запуска в versionCode: APK встаёт обновлением, а не отказом из-за старой версии.
+          version_code=$((6 + GITHUB_RUN_NUMBER))
+          gradle --no-daemon --stacktrace -PappVersionCode="$version_code" assembleDebug > build.log 2>&1
           status=$?
           echo "--- last lines of the build log ---"
           tail -80 build.log
@@ -121,7 +123,8 @@ jobs:
         shell: bash
         run: |
           set +e
-          gradle --no-daemon --stacktrace assembleLab > lab.log 2>&1
+          version_code=$((6 + GITHUB_RUN_NUMBER))
+          gradle --no-daemon --stacktrace -PappVersionCode="$version_code" assembleLab > lab.log 2>&1
           status=$?
           echo "--- last lines of the lab build log ---"
           tail -40 lab.log
@@ -201,7 +204,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Arena AI — последняя сборка
           body: |
-            APK автоматически собран GitHub Actions из ветки `main`.
+            APK автоматически собран GitHub Actions из ветки `${{ github.ref_name }}`.
 
             Коммит: `${{ github.sha }}`
 
@@ -213,3 +216,13 @@ jobs:
             dist/ArenaAI-debug.apk
           overwrite_files: true
           make_latest: true
+
+      - name: Point latest tag to published commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          gh api --method PATCH "repos/${GH_REPO}/git/refs/tags/latest" \
+            --field sha="${RELEASE_COMMIT}" \
+            --field force=true >/dev/null
