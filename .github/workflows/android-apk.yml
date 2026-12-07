@@ -52,14 +52,16 @@ jobs:
       - name: Build APK
         shell: bash
         run: |
-          set -o pipefail
-          gradle --no-daemon --stacktrace assembleDebug 2>&1 | tee build.log
-          status=${PIPESTATUS[0]}
+          set +e
+          gradle --no-daemon --stacktrace assembleDebug > build.log 2>&1
+          status=$?
+          echo "--- last lines of the build log ---"
+          tail -80 build.log
           if ((status != 0)); then
             {
               echo "### Gradle build failed (exit $status)"
               echo '```'
-              grep -E "^e: |error:|^FAILURE:|What went wrong|Caused by:|> Task .* FAILED" build.log | head -60
+              grep -E "^e: |error:|^FAILURE:|What went wrong|Caused by:|> Task .* FAILED" build.log | head -80
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             # Заметные ошибки — ещё и аннотацией: их видно через API даже без логов.
