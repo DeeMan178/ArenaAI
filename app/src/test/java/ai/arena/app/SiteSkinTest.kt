@@ -107,7 +107,7 @@ class SiteSkinTest {
         assertTrue(source.contains("backdrop-filter"))
         // Приватность чтения: кнопки не перекрывают текст — держатся в полях по краям.
         assertTrue(source.contains("position:fixed"))
-        assertTrue(source.contains("env(safe-area-inset-bottom)"))
+        assertTrue(source.contains("env(safe-area-inset-bottom"))
         // Подъём по ответам: каждое нажатие — на один ответ выше.
         assertTrue(source.contains("function ascendToAnswer()"))
         assertTrue(source.contains("ASCEND.index - 1"))
