@@ -164,6 +164,16 @@ class ProxyTester {
         if (!response.isSuccessful) null else response.body?.string()
     }
 
+    /** Причина отказа понятным языком: её видно в красной плашке проверки. */
+    private fun describe(error: Throwable): String = when (error) {
+        is java.net.SocketTimeoutException -> "нет ответа (таймаут) — прокси умер или блокирует запросы"
+        is java.net.ConnectException -> "не удалось подключиться — порт закрыт или адрес заблокирован"
+        is java.net.UnknownHostException -> "адрес прокси не найден"
+        is javax.net.ssl.SSLException -> "ошибка TLS — прокси не пропускает HTTPS"
+        is java.io.IOException -> "сетевая ошибка: ${error.message ?: "неизвестно"}"
+        else -> error.message ?: "ошибка ${error.javaClass.simpleName}"
+    }
+
     private companion object {
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
