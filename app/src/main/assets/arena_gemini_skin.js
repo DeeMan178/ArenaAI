@@ -541,7 +541,14 @@
       return;
     }
     chatsKnown = raw;
-    report('chats', raw.slice(0, 3000));
+    // Отдельный метод моста: список длиннее лимита журнала диагностики.
+    try {
+      if (window.ArenaAndroid && typeof window.ArenaAndroid.chats === 'function') {
+        window.ArenaAndroid.chats(raw);
+      }
+    } catch (error) {
+      /* приложение старее скрипта — переключение просто не появится */
+    }
   }
   safely(readTitle);
 

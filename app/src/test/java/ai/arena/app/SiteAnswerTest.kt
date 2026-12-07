@@ -30,7 +30,8 @@ class SiteAnswerTest {
         val source = script.readText()
         assertTrue(source.contains("report('title'"))
         assertTrue(source.contains("__arenaChats"))
-        assertTrue(source.contains("report('chats'"))
+        // Список чатов длиннее лимита журнала диагностики — идёт своим методом моста.
+        assertTrue(source.contains("ArenaAndroid.chats"))
     }
 
     @Test

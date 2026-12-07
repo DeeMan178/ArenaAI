@@ -624,8 +624,12 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         bridgeAttached = wanted
         if (wanted) {
             val bridge = blobBridge
-                ?: BlobDownloadBridge(view.context.applicationContext, ::notify, ::recordDiagnostic)
-                    .also { blobBridge = it }
+                ?: BlobDownloadBridge(
+                    context = view.context.applicationContext,
+                    onMessage = ::notify,
+                    onDiagnostic = ::recordDiagnostic,
+                    onChats = { raw -> _ui.update { it.copy(siteChats = SiteInfoParser.parseChats(raw)) } },
+                ).also { blobBridge = it }
             view.addJavascriptInterface(bridge, BRIDGE_NAME)
         } else {
             view.removeJavascriptInterface(BRIDGE_NAME)
@@ -639,10 +643,6 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         // Название и список чатов меняются часто — журнал «Проверки сайта» ими не засоряем.
         if (kind == "title") {
             _ui.update { it.copy(chatTitle = detail.trim().take(120)) }
-            return
-        }
-        if (kind == "chats") {
-            _ui.update { it.copy(siteChats = SiteInfoParser.parseChats(detail)) }
             return
         }
         synchronized(diagnosticsLog) {
@@ -835,6 +835,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         private val context: Context,
         private val onMessage: (String) -> Unit,
         private val onDiagnostic: (String, String) -> Unit,
+        private val onChats: (String) -> Unit,
     ) {
         private var name = "arena-file"
         private var mime = "application/octet-stream"
@@ -887,6 +888,13 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         fun report(kind: String, detail: String) {
             if (kind.isBlank()) return
             onDiagnostic(kind, detail)
+        }
+
+        /** Список чатов сайта: JSON длиннее лимита журнала, поэтому идёт отдельным методом. */
+        @JavascriptInterface
+        fun chats(json: String) {
+            if (json.isBlank()) return
+            onChats(json)
         }
 
         private fun fail() {
