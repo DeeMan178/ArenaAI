@@ -62,6 +62,10 @@ jobs:
               grep -E "^e: |error:|^FAILURE:|What went wrong|Caused by:|> Task .* FAILED" build.log | head -60
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
+            # Заметные ошибки — ещё и аннотацией: их видно через API даже без логов.
+            grep -E "^e: |error:" build.log | head -20 | while IFS= read -r line; do
+              printf '::error title=Compile error::%s\n' "${line//\%/%25}"
+            done
             exit "$status"
           fi
 
