@@ -9,11 +9,12 @@ plugins {
 }
 
 /**
- * Постоянная подпись для debug и lab сборок: ключ app/arena-debug.jks в репозитории.
+ * Постоянная подпись для debug и lab сборок: ключ app/arena-debug.p12 (PKCS12).
  * Пароль у него стандартный («android») и не является секретом — это подпись тестовых
  * сборок, а не магазинная. Без файла используется стандартная debug-подпись, но тогда
- * обновление поверх установленной сборки с другим ключом Android не разрешит.
+ * Android не даст обновить ранее установленную лабораторную сборку.
  */
+val labKeystore = rootProject.file("app/arena-debug.p12")
 
 android {
     namespace = "ai.arena.app"
@@ -32,9 +33,9 @@ android {
     }
 
     signingConfigs {
-        create("stable") {
-            if (rootProject.file("app/arena-debug.jks").isFile) {
-                storeFile = rootProject.file("app/arena-debug.jks")
+        if (labKeystore.isFile) {
+            create("stable") {
+                storeFile = labKeystore
                 storePassword = "android"
                 keyAlias = "arena-debug"
                 keyPassword = "android"
@@ -46,9 +47,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
-            if (rootProject.file("app/arena-debug.jks").isFile) {
-                signingConfig = signingConfigs.getByName("stable")
-            }
+            if (labKeystore.isFile) signingConfig = signingConfigs.getByName("stable")
         }
         /**
          * «Лаборатория»: та же свежая сборка, но с отдельным ID и именем. Ставится рядом
@@ -60,9 +59,7 @@ android {
             applicationIdSuffix = ".lab"
             versionNameSuffix = "-lab"
             // Имя в лаунчере («Arena AI Lab») задаётся через resValue ниже.
-            if (rootProject.file("app/arena-debug.jks").isFile) {
-                signingConfig = signingConfigs.getByName("stable")
-            }
+            if (labKeystore.isFile) signingConfig = signingConfigs.getByName("stable")
         }
         release {
             isMinifyEnabled = true

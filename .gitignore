@@ -39,6 +39,5 @@ keystore.properties
 secrets.properties
 .env
 
-# Подпись debug/lab сборок: ключ и пароли живут только в CI-секретах
-app/arena-debug.jks
-app/debug-signing.properties
+# Подпись debug/lab сборок (app/arena-debug.p12) лежит в репозитории намеренно:
+# это подпись тестовых сборок с общеизвестным паролем, чтобы обновления ставились поверх.

@@ -22,13 +22,13 @@ jobs:
 
       # Одна и та же подпись между запусками CI: без неё Android не даёт обновить
       # ранее установленную лабораторную сборку. Ключ и пароли лежат в секретах репозитория.
-      # Постоянная подпись: репозиторный ключ app/arena-debug.jks (создаётся вручную и
-      # хранится только здесь). Без него Gradle берёт стандартную debug-подпись.
+      # Постоянная подпись: репозиторный ключ app/arena-debug.p12. Без него Gradle
+      # берёт стандартную debug-подпись, и обновить ранее установленную сборку нельзя.
       - name: Show signing setup
         shell: bash
         run: |
-          if [ -f app/arena-debug.jks ]; then
-            echo "Постоянная подпись: app/arena-debug.jks найден."
+          if [ -f app/arena-debug.p12 ]; then
+            echo "Постоянная подпись: app/arena-debug.p12 найден."
           else
             echo "::warning title=Signing::Постоянного ключа нет — Android не даст обновить ранее установленную сборку."
           fi
@@ -108,11 +108,6 @@ jobs:
             done
             exit "$status"
           fi
-
-      - name: Remove signing key from workspace
-        if: always()
-        shell: bash
-        run: rm -f app/arena-debug.jks app/debug-signing.properties
 
       - name: Build lab APK
         shell: bash
