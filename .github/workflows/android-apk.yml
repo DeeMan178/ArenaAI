@@ -22,25 +22,16 @@ jobs:
 
       # Одна и та же подпись между запусками CI: без неё Android не даёт обновить
       # ранее установленную лабораторную сборку. Ключ и пароли лежат в секретах репозитория.
-      - name: Restore debug signing key
+      # Постоянная подпись: репозиторный ключ app/arena-debug.jks (создаётся вручную и
+      # хранится только здесь). Без него Gradle берёт стандартную debug-подпись.
+      - name: Show signing setup
         shell: bash
-        env:
-          KEYSTORE: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.DEBUG_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD }}
         run: |
-          set -euo pipefail
-          if [ -z "${KEYSTORE:-}" ]; then
-            echo "Секрет DEBUG_KEYSTORE_BASE64 не задан — сборка пойдёт со стандартной debug-подписью."
-            exit 0
+          if [ -f app/arena-debug.jks ]; then
+            echo "Постоянная подпись: app/arena-debug.jks найден."
+          else
+            echo "::warning title=Signing::Постоянного ключа нет — Android не даст обновить ранее установленную сборку."
           fi
-          printf '%s' "$KEYSTORE" | base64 -d > app/arena-debug.jks
-          {
-            echo "storeFile=arena-debug.jks"
-            echo "storePassword=$STORE_PASSWORD"
-            echo "keyAlias=arena-debug"
-            echo "keyPassword=$KEY_PASSWORD"
-          } > app/debug-signing.properties
 
       - name: Check Android project files
         shell: bash

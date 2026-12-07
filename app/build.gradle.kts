@@ -1,5 +1,4 @@
 import com.android.build.api.variant.ResValue
-import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -10,16 +9,11 @@ plugins {
 }
 
 /**
- * Постоянная подпись для debug и lab сборок. Ключ может лежать в app/arena-debug.jks
- * (его создаёт CI из секретов), а пароли — в app/debug-signing.properties.
- * Без них используется стандартная debug-подпись, но тогда обновление поверх установленной
- * сборки с другим ключом Android не разрешит.
+ * Постоянная подпись для debug и lab сборок: ключ app/arena-debug.jks в репозитории.
+ * Пароль у него стандартный («android») и не является секретом — это подпись тестовых
+ * сборок, а не магазинная. Без файла используется стандартная debug-подпись, но тогда
+ * обновление поверх установленной сборки с другим ключом Android не разрешит.
  */
-val debugSigningProps = Properties().apply {
-    if (rootProject.file("app/debug-signing.properties").isFile) {
-        rootProject.file("app/debug-signing.properties").inputStream().use { load(it) }
-    }
-}
 
 android {
     namespace = "ai.arena.app"
@@ -41,9 +35,9 @@ android {
         create("stable") {
             if (rootProject.file("app/arena-debug.jks").isFile) {
                 storeFile = rootProject.file("app/arena-debug.jks")
-                storePassword = debugSigningProps.getProperty("storePassword", "android")
-                keyAlias = debugSigningProps.getProperty("keyAlias", "arena-debug")
-                keyPassword = debugSigningProps.getProperty("keyPassword", "android")
+                storePassword = "android"
+                keyAlias = "arena-debug"
+                keyPassword = "android"
             }
         }
     }
