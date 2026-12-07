@@ -32,6 +32,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -737,28 +738,30 @@ private fun ScrollNavButtons(
     onUp: () -> Unit,
     onDown: () -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Высота считается уже без клавиатуры (imePadding выше), поэтому доли от высоты
+    // держат стрелки вне поля ввода: сверху четверть экрана, снизу — три четверти.
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val up = -maxHeight * 0.26f
+        val down = maxHeight * 0.26f
         NavArrow(
             icon = Icons.Outlined.KeyboardArrowUp,
             label = "К началу ответа",
             visible = canScrollUp,
             onClick = onUp,
-            // Выше центра экрана, но ниже шапки: не закрывает название чата.
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 6.dp)
-                .offset(y = (-110).dp),
+                .offset(y = up),
         )
         NavArrow(
             icon = Icons.Outlined.KeyboardArrowDown,
             label = "В конец чата",
             visible = canScrollDown,
             onClick = onDown,
-            // Ниже центра: над полем ввода, но не упирается в самый низ.
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 6.dp)
-                .offset(y = 110.dp),
+                .offset(y = down),
         )
     }
 }

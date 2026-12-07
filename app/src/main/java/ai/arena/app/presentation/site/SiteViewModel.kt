@@ -674,12 +674,23 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            _popupUrl.value = url
+            rememberPopupUrl(url)
             _popupError.value = null
+            // Google, Apple и Microsoft не пускают вход во встроенное окно: страница либо
+            // пустая, либо «браузер не поддерживается». Не ждём ошибки — предлагаем браузер.
+            if (isLoginHost(url)) {
+                _popupError.value =
+                    "Вход в аккаунт не работает во встроенном окне. Откройте подключение в браузере."
+            }
+        }
+
+        /** Сайт часто открывает about:blank и грузит содержимое внутри — запоминаем реальный адрес. */
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            rememberPopupUrl(url)
         }
 
         override fun onPageFinished(view: WebView, url: String) {
-            _popupUrl.value = url
+            rememberPopupUrl(url)
             if (isGoogleHost(url)) checkGoogleBlock(view, url)
             // Пустая страница вместо коннектора — почти всегда отказ «браузер не поддерживается».
             view.evaluateJavascript(
@@ -823,6 +834,14 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
         if (title.equals("New chat", ignoreCase = true)) return "Новый чат"
         return title.take(120)
+    }
+
+    /** Открыть страницу входа в системном браузере: во встроенном окне её блокируют. */
+    fun openLoginInBrowser(url: String) {
+        val context = webView?.context ?: return
+        openUrl(context, url)
+        closePopup()
+        notify("Открываю в браузере")
     }
 
     private fun notify(message: String) = _ui.update { it.copy(notice = message) }
@@ -979,6 +998,23 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private fun isArenaHost(url: String): Boolean {
         val host = Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return false
         return host == "arena.ai" || host.endsWith(".arena.ai")
+    }
+
+    /** Страницы входа, которые запрещают встроенные браузеры. */
+    /** В адресе окна держим последний настоящий http(s)-адрес, а не about:blank. */
+    private fun rememberPopupUrl(url: String) {
+        val start = url.substringBefore(':').lowercase(Locale.ROOT)
+        if (start == "http" || start == "https") _popupUrl.value = url
+    }
+
+    private fun isLoginHost(url: String): Boolean {
+        val host = Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return false
+        return host == "accounts.google.com" ||
+            host.endsWith(".accounts.google.com") ||
+            host == "accounts.youtube.com" ||
+            host == "appleid.apple.com" ||
+            host == "login.microsoftonline.com" ||
+            host == "login.live.com"
     }
 
     private fun isGoogleHost(url: String): Boolean {

@@ -510,6 +510,44 @@
     return moved;
   }
 
+  // ---------- Признак генерации ----------
+  //
+  // Кнопка «Остановить» появляется на время потока и исчезает, когда ответ готов.
+  // Её появление и исчезновение — сигнал для автоскролла.
+
+  var STOP_TEXT = /^(stop|stop generation|остановить|остановить генерацию|стоп)$/i;
+
+  function stopButton() {
+    var buttons = document.querySelectorAll(
+      '#chat-area button, main button, form button, [data-testid*="stop"]'
+    );
+    for (var i = 0; i < buttons.length; i++) {
+      var text = (buttons[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text || text.length > 40) continue;
+      if (STOP_TEXT.test(text)) return buttons[i];
+      var label = buttons[i].getAttribute('aria-label') || '';
+      if (label && STOP_TEXT.test(label.trim())) return buttons[i];
+      var title = buttons[i].getAttribute('title') || '';
+      if (title && STOP_TEXT.test(title.trim())) return buttons[i];
+    }
+    return null;
+  }
+
+  /** Прячем липкую кнопку «вниз» сайта, пока экран едет к началу ответа. */
+  function setAutoScrolling(on) {
+    try {
+      var buttons = document.querySelectorAll('#chat-area button, main button');
+      for (var i = 0; i < buttons.length; i++) {
+        var label = (buttons[i].getAttribute('aria-label') || '').toLowerCase();
+        if (label.indexOf('scroll to bottom') >= 0 || label.indexOf('прокрутить вниз') >= 0) {
+          buttons[i].style.visibility = on ? 'hidden' : '';
+        }
+      }
+    } catch (error) {
+      /* оформление сайта важнее */
+    }
+  }
+
   var GEN = { active: false, startedAt: 0, finishedAt: 0, timer: null };
 
   function generationFinished() {
@@ -601,23 +639,59 @@
   safely(readTitle);
 
   /**
-   * Ручной подъём к началу ответа. Каждое следующее нажатие поднимает на один ответ выше:
-   * стек сбрасывается, когда пользователь сам прокручивает страницу вниз к концу.
+   * Ручной подъём по ответам. Работает от фактической позиции экрана, а не от жёсткого
+   * стека: находит ближайшее сообщение выше верхнего края и поднимает к его началу.
+   * Поэтому стрелка не «застревает», даже если пользователь сам прокручивал страницу.
    */
-  var ASCEND = { index: -1 };
+  var ASCEND = { key: '' };
+  var LAST_ASCEND_AT = 0;
 
   function resetAscent() {
-    ASCEND.index = -1;
+    ASCEND.key = '';
+  }
+
+  function messageKey(node, index) {
+    var text = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+    return String(index) + '|' + text.slice(0, 120);
+  }
+
+  /** Верхняя граница видимой части прокручиваемого контейнера. */
+  function visibleTop() {
+    var box = chatScroller();
+    if (!box || box === document.scrollingElement || box === document.documentElement) return 4;
+    return box.getBoundingClientRect().top + 4;
   }
 
   function ascendToAnswer() {
     var nodes = messageNodes();
     if (!nodes.length) return false;
-    // Первый шаг — начало последнего ответа; дальше — предыдущий ответ.
-    var index = ASCEND.index < 0 ? nodes.length - 1 : ASCEND.index - 1;
-    if (index < 0) return false;
-    if (!scrollToMessageTop(nodes[index])) return false;
-    ASCEND.index = index;
+    var limit = visibleTop();
+    var now = Date.now();
+    // Несколько нажатий подряд должны идти выше, даже если экран ещё не доехал.
+    var goingUp = now - LAST_ASCEND_AT < 1500;
+    LAST_ASCEND_AT = now;
+
+    var current = -1;
+    for (var i = 0; i < nodes.length; i++) {
+      if (messageKey(nodes[i], i) === ASCEND.key) { current = i; break; }
+    }
+
+    var target = -1;
+    if (goingUp && current >= 0) {
+      // Второе нажатие: на ответ выше уже выбранного.
+      target = current - 1;
+    } else {
+      // Первое нажатие: ближайшее сообщение, чей верх уже скрыт над экраном.
+      for (var j = nodes.length - 1; j >= 0; j--) {
+        if (nodes[j].getBoundingClientRect().top < limit - 24) { target = j; break; }
+      }
+      // Всё видно целиком — поднимаемся на самое начало чата.
+      if (target < 0) target = 0;
+    }
+
+    if (target < 0) return false;
+    if (!scrollToMessageTop(nodes[target])) return false;
+    ASCEND.key = messageKey(nodes[target], target);
     return true;
   }
 

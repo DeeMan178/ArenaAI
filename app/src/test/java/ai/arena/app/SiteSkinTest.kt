@@ -118,9 +118,9 @@ class SiteSkinTest {
         assertTrue(viewModel.contains("SCROLL_STATE_JS"))
         assertTrue(viewModel.contains("fun startScrollWatcher()"))
         assertTrue(viewModel.contains("canScrollDown"))
-        // Стрелки выше и ниже центра экрана.
-        assertTrue(screen.contains("offset(y = (-110).dp)"))
-        assertTrue(screen.contains("offset(y = 110.dp)"))
+        // Стрелки выше и ниже центра, позиции считаются от высоты без клавиатуры.
+        assertTrue(screen.contains("BoxWithConstraints"))
+        assertTrue(screen.contains("maxHeight * 0.26f"))
         // Подъём по ответам и прыжок вниз остались в странице.
         assertTrue(source.contains("function ascendToAnswer()"))
         assertTrue(source.contains("window.__arenaScrollToEnd"))
@@ -173,5 +173,29 @@ class SiteSkinTest {
         assertTrue(bar.contains("Меню сайта"))
         assertTrue(bar.contains("Меню Arena AI"))
         assertEquals(1, bar.split("height(44.dp)").size - 1)
+    }
+
+    @Test
+    fun `every helper the skin calls is defined`() {
+        val source = script.readText()
+        val defined = Regex("""function\s+([A-Za-z_$][\w$]*)\s*\(\s*""")
+            .findAll(source).map { it.groupValues[1] }.toSet()
+        // Функции, потерянные при правках, дают «Script error» каждые полсекунды.
+        listOf(
+            "stopButton",
+            "setAutoScrolling",
+            "isAgentMode",
+            "keepAgentBottom",
+            "messageNodes",
+            "chatScroller",
+            "scrollRemaining",
+            "atTop",
+            "visibleTop",
+            "ascendToAnswer",
+            "resetAscent",
+            "readTitle",
+        ).forEach { name ->
+            assertTrue("В скине нет функции $name", name in defined)
+        }
     }
 }
