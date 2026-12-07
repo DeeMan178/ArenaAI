@@ -21,12 +21,18 @@ object ProxyListParser {
             val withScheme = if (clean.contains("://")) clean else "${scheme.prefix}://$clean"
             val uri = java.net.URI(withScheme)
             host = uri.host.orEmpty()
-            port = if (uri.port > 0) uri.port else defaultPort(scheme)
-        }.onFailure {
-            val parts = clean.replace("/", "").split(':', ',')
+            port = if (uri.port > 0) uri.port else 0
+        }
+        // URI не разобрал хост (например, разделитель — запятая) — делим строку вручную.
+        if (host.isBlank() || port <= 0) {
+            val stripped = clean.substringAfter("://")
+            val parts = stripped.replace("/", "").split(':', ',')
             if (parts.size >= 2) {
                 host = parts[0].trim()
                 port = parts[1].trim().toIntOrNull() ?: 0
+            } else {
+                host = stripped.trim()
+                port = defaultPort(scheme)
             }
         }
 

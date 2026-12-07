@@ -149,7 +149,7 @@ fun SettingsRoute(
                 }
 
                 item {
-                    ProxyCard(viewModel = viewModel, fallbackSaved = settings.proxy.saved)
+                    ProxyCard(viewModel = viewModel)
                 }
 
                 item {
@@ -652,7 +652,7 @@ private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean
 
 /** Прокси для сайта Arena AI: тумблер, выбор адреса, проверка и автоподбор. */
 @Composable
-private fun ProxyCard(viewModel: SettingsViewModel, fallbackSaved: List<ProxyServer>) {
+private fun ProxyCard(viewModel: SettingsViewModel) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val proxy = ui.settings.proxy
     val checking = ui.proxyChecking
@@ -688,13 +688,14 @@ private fun ProxyCard(viewModel: SettingsViewModel, fallbackSaved: List<ProxySer
             Spacer(Modifier.height(8.dp))
             Text("Адрес", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
             Spacer(Modifier.height(6.dp))
-            val saved = proxy.saved.ifEmpty { fallbackSaved.ifEmpty { ProxyServer.all } }
+            val saved = proxy.saved.ifEmpty { ProxyServer.all }
             saved.forEach { server ->
                 ProxyRow(
                     server = server,
                     selected = proxy.serverId == server.id,
                     onSelect = { viewModel.selectProxy(server.id) },
-                    onDelete = if (proxy.saved.any { it.id == server.id }) {
+                    // Удалить можно только подобранные адреса: стартовый список — подсказка.
+                    onDelete = if (server.id.startsWith("auto-")) {
                         { viewModel.removeProxy(server.id) }
                     } else {
                         null

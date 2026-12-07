@@ -242,36 +242,27 @@ class SettingsViewModel(
             _ui.update {
                 it.copy(proxyChecking = true, proxyResult = null, proxyProgress = "читаю списки прокси…")
             }
-            val found = runCatching {
+            val outcome = runCatching {
                 proxyTester.discover(
                     wanted = 3,
                     onCandidate = { checked, total ->
                         _ui.update { it.copy(proxyProgress = "проверено $checked из $total") }
                     },
                 )
-            }.getOrElse { error ->
-                _ui.update {
-                    it.copy(
-                        proxyChecking = false,
-                        proxyProgress = null,
-                        proxyResult = ProxyCheckResult(
-                            ok = false,
-                            title = "Не удалось подобрать прокси",
-                            detail = error.message ?: "проверьте подключение к интернету",
-                        ),
-                    )
-                }
-                return@launchSafely
             }
-            if (found.isEmpty()) {
+            val found = outcome.getOrNull()
+            if (found.isNullOrEmpty()) {
+                // Сеть не дала списков или рабочие адреса не попались — показываем причину.
+                val failure = outcome.exceptionOrNull()
                 _ui.update {
                     it.copy(
                         proxyChecking = false,
                         proxyProgress = null,
                         proxyResult = ProxyCheckResult(
                             ok = false,
-                            title = "Рабочих прокси не нашлось",
-                            detail = "Публичные адреса меняются каждый час — попробуйте ещё раз или введите свой прокси.",
+                            title = if (failure != null) "Не удалось подобрать прокси" else "Рабочих прокси не нашлось",
+                            detail = failure?.message
+                                ?: "Публичные адреса меняются каждый час — попробуйте ещё раз или введите свой прокси.",
                         ),
                     )
                 }

@@ -47,6 +47,7 @@ import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -246,10 +247,9 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             applyUserAgent(view, current.browserUserAgent)
             updateStartScript(view)
             // Прокси применяем до первой загрузки: иначе соединение уйдёт напрямую.
-            val proxy = synchronized(proxyLock) { proxySettings } ?: run {
-                settingsRepository.current().proxy.also { proxySettings = it }
-            }
             proxyScope.launch {
+                val proxy = synchronized(proxyLock) { proxySettings }
+                    ?: settingsRepository.current().proxy
                 inFlight = true
                 try {
                     applyProxy(view, proxy, reloadAfter = false)
@@ -408,6 +408,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             view.destroy()
         }
         webView = null
+        proxyScope.cancel()
         super.onCleared()
     }
 
@@ -470,7 +471,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             }
             if (isArenaHost(url)) {
                 injectScripts(view)
-                view.evaluateJavascript(ARENA_READY_JS, null)
+                view.evaluateJavascript(arenaReadyJs(autoScrollToAnswer), null)
                 val proxyOn = synchronized(proxyLock) { proxySettings?.enabled == true }
                 if (proxyOn && !ProxyApplier.isSupported()) {
                     notify("WebView не поддерживает прокси. Обновите Android System WebView в Play Маркете")
@@ -923,13 +924,13 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
          * Выполняется после загрузки страницы Arena AI: после перехода в другой чат сторожи
          * автоскролла начинают с чистого листа, а автоскролл включается по настройке.
          */
-        val ARENA_READY_JS = """
+        fun arenaReadyJs(autoScroll: Boolean): String = """
             (function () {
               if (typeof window.__arenaResetAutoScroll === 'function') window.__arenaResetAutoScroll();
-              window.__arenaAutoScroll = (%AUTO%);
+              window.__arenaAutoScroll = $autoScroll;
               return true;
             })();
-        """.replace("%AUTO%", if (autoScrollToAnswer) "true" else "false")
+        """.trimIndent()
 
         /** Нажатие на кнопку меню сайта: открывает его боковую панель с историей чатов. */
         val OPEN_SIDEBAR_JS = """
