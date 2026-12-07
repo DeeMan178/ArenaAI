@@ -38,3 +38,7 @@ keystore.properties
 # Secrets — never commit API keys
 secrets.properties
 .env
+
+# Подпись debug/lab сборок: ключ и пароли живут только в CI-секретах
+app/arena-debug.jks
+app/debug-signing.properties

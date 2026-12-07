@@ -1,9 +1,24 @@
+import com.android.build.api.variant.ResValue
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+}
+
+/**
+ * Постоянная подпись для debug и lab сборок. Ключ может лежать в app/arena-debug.jks
+ * (его создаёт CI из секретов), а пароли — в app/debug-signing.properties.
+ * Без них используется стандартная debug-подпись, но тогда обновление поверх установленной
+ * сборки с другим ключом Android не разрешит.
+ */
+val debugSigningProps = Properties().apply {
+    if (rootProject.file("app/debug-signing.properties").isFile) {
+        rootProject.file("app/debug-signing.properties").inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -22,10 +37,38 @@ android {
         }
     }
 
+    signingConfigs {
+        create("stable") {
+            if (rootProject.file("app/arena-debug.jks").isFile) {
+                storeFile = rootProject.file("app/arena-debug.jks")
+                storePassword = debugSigningProps.getProperty("storePassword", "android")
+                keyAlias = debugSigningProps.getProperty("keyAlias", "arena-debug")
+                keyPassword = debugSigningProps.getProperty("keyPassword", "android")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (rootProject.file("app/arena-debug.jks").isFile) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
+        }
+        /**
+         * «Лаборатория»: та же свежая сборка, но с отдельным ID и именем. Ставится рядом
+         * со стабильной версией и не пытается её обновить.
+         */
+        create("lab") {
+            initWith(getByName("debug"))
+            isDebuggable = true
+            applicationIdSuffix = ".lab"
+            versionNameSuffix = "-lab"
+            // Имя в лаунчере («Arena AI Lab») задаётся через resValue ниже.
+            if (rootProject.file("app/arena-debug.jks").isFile) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
         }
         release {
             isMinifyEnabled = true
@@ -49,6 +92,18 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    // Имя приложения в лаунчере: «-lab» у лаборатории. Строка перекрывает @string/app_name.
+    androidComponents {
+        onVariants(selector().all()) { variant ->
+            if (variant.buildType == "lab") {
+                variant.resValues.put(
+                    variant.makeResValueKey("string", "app_name"),
+                    ResValue("Arena AI Lab", null),
+                )
+            }
+        }
     }
 
     packaging {

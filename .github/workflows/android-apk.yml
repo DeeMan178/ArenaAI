@@ -20,6 +20,25 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      # Одна и та же подпись между запусками CI: без неё Android не даёт обновить
+      # ранее установленную лабораторную сборку. Ключ и пароли лежат в секретах репозитория.
+      - name: Restore debug signing key
+        if: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.DEBUG_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$KEYSTORE" | base64 -d > app/arena-debug.jks
+          {
+            echo "storeFile=arena-debug.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=arena-debug"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > app/debug-signing.properties
+
       - name: Check Android project files
         shell: bash
         run: |
@@ -96,23 +115,54 @@ jobs:
             exit "$status"
           fi
 
-      - name: Prepare downloadable APK
+      - name: Remove signing key from workspace
+        if: always()
+        shell: bash
+        run: rm -f app/arena-debug.jks app/debug-signing.properties
+
+      - name: Build lab APK
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon --stacktrace assembleLab > lab.log 2>&1
+          status=$?
+          echo "--- last lines of the lab build log ---"
+          tail -40 lab.log
+          if ((status != 0)); then
+            {
+              echo "### Lab build failed (exit $status)"
+              echo '```'
+              grep -E "^e: |error:|What went wrong|Caused by:" lab.log | head -40
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            { grep -E "^e: |error:" lab.log || true; } | head -20 | while IFS= read -r line; do
+              printf '::error title=Lab build error::%s\n' "${line//\%/%25}"
+            done
+            exit "$status"
+          fi
+
+      - name: Prepare downloadable APKs
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t apks < <(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print)
-          if ((${#apks[@]} != 1)); then
-            echo "::error title=APK output missing::Expected one debug APK, found ${#apks[@]}"
+          mapfile -t debugApks < <(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print)
+          mapfile -t labApks < <(find app/build/outputs/apk/lab -maxdepth 1 -type f -name '*.apk' -print)
+          if ((${#debugApks[@]} != 1 || ${#labApks[@]} != 1)); then
+            echo "::error title=APK output missing::Expected one debug and one lab APK, found ${#debugApks[@]} and ${#labApks[@]}"
             exit 1
           fi
           mkdir -p dist
-          cp "${apks[0]}" dist/ArenaAI.apk
+          # Основной файл — лаборатория: ставится рядом со стабильной версией.
+          cp "${labApks[0]}" dist/ArenaAI-Lab.apk
+          cp "${debugApks[0]}" dist/ArenaAI-debug.apk
 
-      - name: Save APK as workflow artifact
+      - name: Save APKs as workflow artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ArenaAI-debug-${{ github.sha }}
-          path: dist/ArenaAI.apk
+          name: ArenaAI-lab-${{ github.sha }}
+          path: |
+            dist/ArenaAI-Lab.apk
+            dist/ArenaAI-debug.apk
           if-no-files-found: error
           retention-days: 90
 
@@ -124,10 +174,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download built APK
+      - name: Download built APKs
         uses: actions/download-artifact@v8
         with:
-          name: ArenaAI-debug-${{ github.sha }}
+          name: ArenaAI-lab-${{ github.sha }}
           path: dist
 
       - name: Update latest GitHub Release
@@ -141,7 +191,11 @@ jobs:
 
             Коммит: `${{ github.sha }}`
 
-            Это debug-сборка для установки на Android.
-          files: dist/ArenaAI.apk
+            - **ArenaAI-Lab.apk** — лабораторная сборка (`ai.arena.app.lab`, «Arena AI Lab»).
+              Ставится **рядом** со стабильной версией и не обновляет её.
+            - **ArenaAI-debug.apk** — отладочная сборка (`ai.arena.app.debug`).
+          files: |
+            dist/ArenaAI-Lab.apk
+            dist/ArenaAI-debug.apk
           overwrite_files: true
           make_latest: true
