@@ -654,6 +654,7 @@ private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean
 /** Прокси для сайта Arena AI: тумблер, выбор адреса, проверка и автоподбор. */
 @Composable
 private fun ProxyCard(viewModel: SettingsViewModel) {
+    val context = LocalContext.current
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val proxy = ui.settings.proxy
     val checking = ui.proxyChecking
@@ -812,6 +813,49 @@ private fun ProxyCard(viewModel: SettingsViewModel) {
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "Свежие прокси из интернета",
+            style = MaterialTheme.typography.labelLarge,
+            color = TextSecondary,
+        )
+        Text(
+            text = "Откройте, например, free-proxy-list.net, скопируйте адреса (по одному в строке) " +
+                "и вставьте сюда. Приложение проверит каждый: живые адреса сохранены, лучший включён.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        ArenaTextField(
+            value = ui.proxyListText,
+            onValueChange = viewModel::setProxyListText,
+            placeholder = "1.2.3.4:8080\n5.6.7.8:3128\n…",
+            singleLine = false,
+            minLines = 3,
+            maxLines = 8,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 8.dp),
+        ) {
+            Button(
+                onClick = viewModel::checkProxyList,
+                enabled = !checking,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentBlue,
+                    contentColor = Color(0xFF062E6F),
+                ),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text("Проверить список")
+            }
+            TextButton(onClick = { openInBrowser(context, ProxyServer.LIST_PAGE_URL) }) {
+                Text("Где взять адреса", color = AccentBlue)
+            }
+        }
         result?.let { check ->
             Spacer(Modifier.height(8.dp))
             Surface(
@@ -848,13 +892,24 @@ private fun ProxyCard(viewModel: SettingsViewModel) {
             }
         }
         Text(
-            text = "Публичные прокси бесплатны, но недолговечны и небезопасны: не входите " +
-                "через них в банки. Если ничего не подошло — подберите адрес ещё раз " +
-                "или возьмите свой прокси у провайдера.",
+            text = ProxyServer.SMART_DNS_NOTE,
             style = MaterialTheme.typography.labelSmall,
             color = TextTertiary,
             modifier = Modifier.padding(top = 8.dp),
         )
+        Text(
+            text = "Публичные прокси бесплатны, но недолговечны и небезопасны: не входите " +
+                "через них в банки. Если ничего не подошло — прогоните список ещё раз " +
+                "или возьмите свой прокси у провайдера.",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextTertiary,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        if (proxy.saved.isNotEmpty()) {
+            TextButton(onClick = viewModel::clearSavedProxies) {
+                Text("Удалить сохранённые адреса", color = TextSecondary)
+            }
+        }
     }
 }
 

@@ -150,15 +150,15 @@ data class ProxyServer(
         val all: List<ProxyServer> = listOf(
             ProxyServer(
                 id = "eu-http",
-                title = "Европа, HTTP",
+                title = "Стартовый · Европа, HTTP",
                 host = "proxy.fineproxy.org",
                 port = 8000,
                 scheme = ProxyScheme.HTTP,
-                note = "один из адресов европейского шлюза; живёт недолго — проверьте его и при необходимости подберите новый",
+                note = "пример открытого адреса; он может быть уже мёртвым — жмите «Проверить» и берите живые адреса из своего списка",
             ),
             ProxyServer(
                 id = "eu-socks",
-                title = "Европа, SOCKS5",
+                title = "Стартовый · Европа, SOCKS5",
                 host = "socks.fineproxy.org",
                 port = 1080,
                 scheme = ProxyScheme.SOCKS5,
@@ -166,7 +166,7 @@ data class ProxyServer(
             ),
             ProxyServer(
                 id = "us-http",
-                title = "США, HTTP",
+                title = "Стартовый · США, HTTP",
                 host = "proxy.proxyscrape.com",
                 port = 8080,
                 scheme = ProxyScheme.HTTP,
@@ -176,14 +176,29 @@ data class ProxyServer(
 
         /** Публичные списки прокси, из которых приложение само подбирает рабочий. */
         val SOURCES = listOf(
-            ProxySource("http.txt · TheSpeedX", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", ProxyScheme.HTTP, 400),
-            ProxySource("socks5.txt · TheSpeedX", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt", ProxyScheme.SOCKS5, 400),
-            ProxySource("proxifly HTTP", "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt", ProxyScheme.HTTP, 300),
-            ProxySource("proxifly SOCKS5", "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt", ProxyScheme.SOCKS5, 300),
+            ProxySource("http · TheSpeedX", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", ProxyScheme.HTTP, 400),
+            ProxySource("socks5 · TheSpeedX", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt", ProxyScheme.SOCKS5, 400),
+            ProxySource("http · proxifly", "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt", ProxyScheme.HTTP, 300),
+            ProxySource("socks5 · proxifly", "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt", ProxyScheme.SOCKS5, 300),
+            ProxySource("http · monosans", "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt", ProxyScheme.HTTP, 300),
+            ProxySource("socks5 · monosans", "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt", ProxyScheme.SOCKS5, 300),
         )
 
         /** Что именно проверяем при проверке прокси: сам сайт Arena AI. */
         const val TEST_URL = "https://arena.ai/"
+
+        /** Где брать свежие открытые прокси: эти списки обновляются ежечасно. */
+        const val LIST_PAGE_URL = "https://free-proxy-list.net/"
+
+        /**
+         * Smart DNS вроде «Xbox DNS» — не прокси, а специальные DNS-серверы: они работают
+         * через системные настройки телефона и тайно перенаправляют трафик. Android не даёт
+         * приложению подменить DNS для своего WebView (это разрешения device owner/VpnService),
+         * поэтому такие сервисы вне приложения настраиваются в системе, а не здесь.
+         */
+        const val SMART_DNS_NOTE =
+            "«Xbox DNS» и подобные — это Smart DNS, а не прокси: они меняют DNS всего телефона " +
+                "и приложением не настраиваются. Здесь работают только открытые HTTP/HTTPS/SOCKS5-прокси."
     }
 }
 

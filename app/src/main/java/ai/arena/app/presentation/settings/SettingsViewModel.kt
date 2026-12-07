@@ -40,6 +40,10 @@ data class SettingsUiState(
     val proxyResult: ProxyCheckResult? = null,
     /** Сколько адресов проверено при подборе: «проверено 24 из 96». */
     val proxyProgress: String? = null,
+    /** Текст списка, вставленного пользователем (по одному адресу в строке). */
+    val proxyListText: String = "",
+    /** Сколько живых адресов нашлось в последнем списке. */
+    val proxyListAlive: Int = 0,
 )
 
 /** Настройки: провайдер, API-ключ, модель, параметры генерации, интерфейс. */
@@ -287,6 +291,98 @@ class SettingsViewModel(
     }
 
     fun clearProxyResult() = _ui.update { it.copy(proxyResult = null, proxyProgress = null) }
+
+    /** Текст списка открытых прокси, скопированного из интернета. */
+    fun setProxyListText(text: String) = _ui.update { it.copy(proxyListText = text) }
+
+    /**
+     * Проверка своего списка: приложение проходит по вставленным адресам и проверяет,
+     * у каких именно открывается Arena AI. Живые адреса сохраняются профилями.
+     */
+    fun checkProxyList() {
+        launchSafely(onError = ::showError) {
+            val text = _ui.value.proxyListText
+            if (text.isBlank()) {
+                _ui.update {
+                    it.copy(
+                        proxyResult = ProxyCheckResult(
+                            ok = false,
+                            title = "Список пуст",
+                            detail = "Вставьте адреса по одному в строке: 1.2.3.4:8080",
+                        ),
+                    )
+                }
+                return@launchSafely
+            }
+            _ui.update { it.copy(proxyChecking = true, proxyResult = null, proxyProgress = "проверяю список…") }
+            val scheme = _ui.value.settings.proxy.customScheme
+            val found = runCatching {
+                proxyTester.testList(
+                    text = text,
+                    scheme = scheme,
+                    onCandidate = { checked, total ->
+                        _ui.update { it.copy(proxyProgress = "проверено $checked из $total") }
+                    },
+                )
+            }.getOrElse { error ->
+                _ui.update {
+                    it.copy(
+                        proxyChecking = false,
+                        proxyProgress = null,
+                        proxyResult = ProxyCheckResult(
+                            ok = false,
+                            title = "Не удалось проверить список",
+                            detail = error.message ?: "проверьте подключение к интернету",
+                        ),
+                    )
+                }
+                emptyList()
+            }
+            if (found.isEmpty()) {
+                _ui.update {
+                    it.copy(
+                        proxyChecking = false,
+                        proxyProgress = null,
+                        proxyListAlive = 0,
+                        proxyResult = ProxyCheckResult(
+                            ok = false,
+                            title = "Arena AI не открылся ни через один адрес",
+                            detail = "Из списка ни один прокси не пропускает к сайту. Публичные списки " +
+                                "быстро устаревают — возьмите свежие адреса или прогоните список ещё раз.",
+                        ),
+                    )
+                }
+                return@launchSafely
+            }
+            val best = found.first()
+            updateProxy { proxy ->
+                proxy.copy(
+                    saved = (proxy.saved + found).distinctBy { it.host + ":" + it.port }.takeLast(30),
+                    serverId = best.id,
+                    enabled = true,
+                )
+            }
+            _ui.update {
+                it.copy(
+                    proxyChecking = false,
+                    proxyProgress = null,
+                    proxyListAlive = found.size,
+                    proxyResult = ProxyCheckResult(
+                        ok = true,
+                        title = "Рабочих прокси из списка: ${found.size}",
+                        detail = "Выбран ${best.url} — ${best.note.ifBlank { "Arena AI отвечает" }}. " +
+                            "Остальные живые адреса сохранены в списке.",
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Удалить все сохранённые и подобранные профили: остаются только стартовые. */
+    fun clearSavedProxies() {
+        updateProxy { it.copy(saved = emptyList(), serverId = "", enabled = false) }
+        _ui.update { it.copy(proxyResult = null, proxyListAlive = 0) }
+    }
 
     private fun updateProxy(transform: (ProxySettings) -> ProxySettings) {
         launchSafely(onError = ::showError) {

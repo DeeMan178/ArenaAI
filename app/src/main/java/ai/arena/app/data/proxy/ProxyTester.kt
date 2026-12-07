@@ -100,25 +100,61 @@ class ProxyTester {
         sources: List<ProxySource> = ProxyServer.SOURCES,
         testUrl: String = ProxyServer.TEST_URL,
         wanted: Int = 3,
+        /** Сколько всего адресов проверять за один проход: остальные откладываются. */
+        maxCandidates: Int = 96,
         onCandidate: (Int, Int) -> Unit = { _, _ -> },
-    ): List<ProxyServer> = withContext(Dispatchers.IO) {
-        val candidates = mutableListOf<ProxyServer>()
-        for (source in sources) {
-            if (candidates.size >= wanted * 3) break
-            val text = runCatching { fetch(source.url) }.getOrNull().orEmpty()
-            if (text.isBlank()) continue
-            var taken = 0
-            for (line in text.lineSequence()) {
-                if (taken >= source.limit || candidates.size >= wanted * 3) break
-                val server = ProxyListParser.parse(line.trim(), source.scheme, source.title) ?: continue
-                candidates += server
-                taken++
+    ): List<ProxyServer> {
+        val candidates = withContext(Dispatchers.IO) {
+            val collected = mutableListOf<ProxyServer>()
+            for (source in sources) {
+                if (collected.size >= maxCandidates) break
+                val text = runCatching { fetch(source.url) }.getOrNull().orEmpty()
+                if (text.isBlank()) continue
+                var taken = 0
+                for (line in text.lineSequence()) {
+                    if (taken >= source.limit || collected.size >= maxCandidates) break
+                    val server = ProxyListParser.parse(line.trim(), source.scheme, source.title) ?: continue
+                    collected += server
+                    taken++
+                }
             }
+            collected.distinctBy { it.url }.take(maxCandidates)
         }
+        return testCandidates(candidates, testUrl, wanted, onCandidate)
+    }
 
+    /**
+     * Проверка списка, который пользователь вставил сам (со free-proxy-list.net и подобных):
+     * берём первые строки, проверяем параллельно и возвращаем живые — это и есть «известные
+     * открытые прокси, через которые работает Arena AI».
+     */
+    suspend fun testList(
+        text: String,
+        scheme: ProxyScheme,
+        testUrl: String = ProxyServer.TEST_URL,
+        wanted: Int = 5,
+        maxCandidates: Int = 120,
+        onCandidate: (Int, Int) -> Unit = { _, _ -> },
+    ): List<ProxyServer> {
+        val candidates = text.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .mapNotNull { ProxyListParser.parse(it, scheme, "мой список") }
+            .distinctBy { it.url }
+            .take(maxCandidates)
+            .toList()
+        return testCandidates(candidates, testUrl, wanted, onCandidate)
+    }
+
+    /** Проверка кандидатов волнами по 24: быстрее поштучно и не заваливает устройство сокетами. */
+    private suspend fun testCandidates(
+        candidates: List<ProxyServer>,
+        testUrl: String,
+        wanted: Int,
+        onCandidate: (Int, Int) -> Unit,
+    ): List<ProxyServer> {
         val results = mutableListOf<ProxyServer>()
         var checked = 0
-        // Проверяем волнами по 24: быстрее, чем по одному, и не заваливаем устройство сокетами.
         for (wave in candidates.chunked(24)) {
             if (results.size >= wanted) break
             val found = coroutineScope {
@@ -133,7 +169,7 @@ class ProxyTester {
             }.filterNotNull()
             results += found.map { (server, detail) -> server.copy(note = detail) }
         }
-        results.take(wanted)
+        return results.take(wanted)
     }
 
     private fun clientFor(server: ProxyServer): OkHttpClient = synchronized(clients) {
