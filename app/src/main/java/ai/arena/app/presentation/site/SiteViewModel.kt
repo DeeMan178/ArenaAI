@@ -1,7 +1,5 @@
 package ai.arena.app.presentation.site
 
-import ai.arena.app.data.proxy.ProxyApplier
-import ai.arena.app.domain.model.ProxySettings
 import ai.arena.app.domain.repository.SettingsRepository
 import ai.arena.app.presentation.launchSafely
 import ai.arena.app.presentation.web.openUrl
@@ -44,9 +42,6 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,7 +49,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -87,8 +81,6 @@ data class SiteUiState(
     val progress: Int = 0,
     val error: Boolean = false,
     val canGoBack: Boolean = false,
-    /** Прокси включён, но не удалось применить его к браузеру. */
-    val proxyFailed: Boolean = false,
     /** В шапке текущей страницы есть кнопка рабочей области Arena. */
     val workspaceAvailable: Boolean = false,
     /** Список чатов с сайта (из его боковой панели) для быстрого переключения. */
@@ -136,13 +128,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
 
     /** Автоскролл к началу ответа включён в настройках приложения. */
     private var autoScrollToAnswer = true
-
-    /** Последние применённые настройки прокси: менять их нужно до загрузки страницы. */
-    private val proxyLock = Any()
-    private var proxySettings: ProxySettings? = null
-    private var proxyApplied = false
-    private var inFlight = false
-    private val proxyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    /** Держать экран у конца в режиме «агент»: агент пишет много и подряд. */
+    private var followAgentOutput = true
 
     /** Настройки сайта; null — ещё не прочитаны. */
     private var options: SiteOptions? = null
@@ -179,53 +166,20 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                     }
                 }
         }
-        observeProxy()
+        observeBehavior()
     }
 
-    /**
-     * Прокси применяется до загрузки страницы и запоминается целиком: если изменились
-     * только адрес или тумблер, WebView перезагружается, чтобы соединение шло уже через прокси.
-     */
-    private fun observeProxy() {
+    /** Настройки поведения страницы: автоскролл к ответу и режим «агент». */
+    private fun observeBehavior() {
         launchSafely {
             // Настройка автоскролла применяется при следующей загрузке страницы.
-            launchSafely {
-                settingsRepository.settings
-                    .map { it.autoScrollToAnswer }
-                    .distinctUntilChanged()
-                    .collect { autoScrollToAnswer = it }
-            }
             settingsRepository.settings
-                .map { it.proxy }
+                .map { it.autoScrollToAnswer to it.followAgentOutput }
                 .distinctUntilChanged()
-                .collect { next ->
-                    val previous = synchronized(proxyLock) { proxySettings }
-                    val view = webView ?: return@collect
-                    // Первая выдача настроек и запись того же адреса — не повод перезагружать сайт.
-                    if (previous == next || inFlight) return@collect
-                    synchronized(proxyLock) { proxySettings = next }
-                    applyProxy(view, next, reloadAfter = loaded && previous != null)
+                .collect { (toAnswer, followAgent) ->
+                    autoScrollToAnswer = toAnswer
+                    followAgentOutput = followAgent
                 }
-        }
-    }
-
-    private suspend fun applyProxy(view: WebView, next: ProxySettings, reloadAfter: Boolean) {
-        val applied = ProxyApplier.apply(next)
-        synchronized(proxyLock) {
-            proxyApplied = applied
-            // Сюда же записываем применённый адрес: иначе первая загрузка могла проскочить без него.
-            proxySettings = next
-        }
-        _ui.update { it.copy(proxyFailed = next.enabled && !applied) }
-        if (reloadAfter) {
-            notify(
-                when {
-                    applied -> "Прокси включён — страница перезагружается"
-                    next.enabled -> "Не удалось применить прокси — соединение прямое"
-                    else -> "Прокси выключен — соединение прямое"
-                },
-            )
-            view.loadUrl(_ui.value.url)
         }
     }
 
@@ -254,25 +208,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         } else {
             applyUserAgent(view, current.browserUserAgent)
             updateStartScript(view)
-            // Прокси применяем до первой загрузки: иначе соединение уйдёт напрямую.
-            proxyScope.launch {
-                val proxy = synchronized(proxyLock) { proxySettings }
-                    ?: settingsRepository.current().proxy
-                inFlight = true
-                try {
-                    applyProxy(view, proxy, reloadAfter = false)
-                } finally {
-                    inFlight = false
-                }
-                loaded = true
-                view.loadUrl(_ui.value.url)
-            }
+            loaded = true
+            view.loadUrl(_ui.value.url)
         }
         return view
     }
-
-    /** Прокси включён? Нужно экрану для подсказки «сайт недоступен — включите прокси». */
-    fun proxyEnabled(): Boolean = synchronized(proxyLock) { proxySettings?.enabled == true }
 
     /** Переход на чат сайта по ссылке из его боковой панели. */
     fun openSiteChat(chat: SiteChat) {
@@ -431,7 +371,6 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             view.destroy()
         }
         webView = null
-        proxyScope.cancel()
         super.onCleared()
     }
 
@@ -503,11 +442,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             }
             if (isArenaHost(url)) {
                 injectScripts(view)
-                view.evaluateJavascript(arenaReadyJs(autoScrollToAnswer), null)
-                val proxyOn = synchronized(proxyLock) { proxySettings?.enabled == true }
-                if (proxyOn && !ProxyApplier.isSupported()) {
-                    notify("WebView не поддерживает прокси. Обновите Android System WebView в Play Маркете")
-                }
+                view.evaluateJavascript(arenaReadyJs(autoScrollToAnswer, followAgentOutput), null)
             }
             if (isGoogleHost(url)) checkGoogleBlock(view, url)
         }
@@ -1057,10 +992,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
          * Выполняется после загрузки страницы Arena AI: после перехода в другой чат сторожи
          * автоскролла начинают с чистого листа, а автоскролл включается по настройке.
          */
-        fun arenaReadyJs(autoScroll: Boolean): String = """
+        fun arenaReadyJs(autoScroll: Boolean, followAgent: Boolean = true): String = """
             (function () {
               if (typeof window.__arenaResetAutoScroll === 'function') window.__arenaResetAutoScroll();
               window.__arenaAutoScroll = $autoScroll;
+              window.__arenaFollowAgent = $followAgent;
               return true;
             })();
         """.trimIndent()

@@ -18,12 +18,12 @@ import ai.arena.app.presentation.web.openUrl
 import android.Manifest
 import android.annotation.SuppressLint
 import android.net.Uri
-import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,9 +44,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -131,6 +128,12 @@ fun SiteRoute(
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> siteViewModel.onFilesPicked(uris) }
+    // Стандартная галерея: системный выбор фото без файлового менеджера.
+    val galleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) siteViewModel.onFilesPicked(listOf(uri)) else siteViewModel.onFileChooserCancelled()
+    }
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture(),
     ) { success ->
@@ -343,10 +346,8 @@ fun SiteRoute(
                     }
                     if (ui.error) {
                         SiteError(
-                            proxyHint = siteViewModel.proxyEnabled() && !ui.proxyFailed,
                             onRetry = siteViewModel::reload,
                             onOpenInBrowser = { openUrl(context, ui.url) },
-                            onOpenProxy = { navigate(Routes.SETTINGS) },
                         )
                     }
                 }
@@ -511,7 +512,11 @@ fun SiteRoute(
             title = { Text("Добавить файл", color = TextPrimary) },
             text = {
                 Text(
-                    text = "Выберите файл из памяти телефона или сделайте снимок камерой.",
+                    text = if (allowPhoto) {
+                        "Фото из галереи, снимок камерой или любой файл из памяти телефона."
+                    } else {
+                        "Выберите файл из памяти телефона или сделайте снимок камерой."
+                    },
                     color = TextSecondary,
                 )
             },
@@ -527,23 +532,37 @@ fun SiteRoute(
             },
             dismissButton = {
                 if (allowPhoto) {
-                    TextButton(
-                        onClick = {
-                            chooserTypes = null
-                            val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "capture.jpg")
-                            val uri = runCatching {
-                                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                            }.getOrNull()
-                            if (uri == null) {
-                                siteViewModel.onFileChooserCancelled()
-                            } else {
-                                cameraUri = uri
-                                runCatching { cameraLauncher.launch(uri) }
-                                    .onFailure { siteViewModel.onFileChooserCancelled() }
-                            }
-                        },
-                    ) {
-                        Text("Камера", color = TextSecondary)
+                    Row {
+                        TextButton(
+                            onClick = {
+                                chooserTypes = null
+                                runCatching {
+                                    galleryLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                }.onFailure { siteViewModel.onFileChooserCancelled() }
+                            },
+                        ) {
+                            Text("Галерея", color = AccentBlue)
+                        }
+                        TextButton(
+                            onClick = {
+                                chooserTypes = null
+                                val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "capture.jpg")
+                                val uri = runCatching {
+                                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                }.getOrNull()
+                                if (uri == null) {
+                                    siteViewModel.onFileChooserCancelled()
+                                } else {
+                                    cameraUri = uri
+                                    runCatching { cameraLauncher.launch(uri) }
+                                        .onFailure { siteViewModel.onFileChooserCancelled() }
+                                }
+                            },
+                        ) {
+                            Text("Камера", color = TextSecondary)
+                        }
                     }
                 } else {
                     TextButton(
@@ -666,10 +685,8 @@ private fun SiteLoading() {
 
 @Composable
 private fun SiteError(
-    proxyHint: Boolean,
     onRetry: () -> Unit,
     onOpenInBrowser: () -> Unit,
-    onOpenProxy: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -682,13 +699,9 @@ private fun SiteError(
         EmptyState(
             icon = Icons.Outlined.CloudOff,
             title = "Не удалось загрузить сайт",
-            subtitle = if (proxyHint) {
-                "Соединение не проходит через прокси: он мог перестать работать. " +
-                    "Проверьте прокси в настройках или выберите другой."
-            } else {
-                "Проверьте подключение к интернету и попробуйте ещё раз. " +
-                    "Если сайт Arena AI недоступен у вашего оператора, включите прокси в настройках."
-            },
+            subtitle = "Проверьте подключение к интернету и попробуйте ещё раз. " +
+                "Если сайт Arena AI не открывается у оператора, попробуйте мобильный интернет " +
+                "или другую сеть.",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
@@ -710,16 +723,6 @@ private fun SiteError(
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text("Открыть в браузере")
-            }
-            Button(
-                onClick = onOpenProxy,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SurfaceDark,
-                    contentColor = AccentBlue,
-                ),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Text("Настроить прокси")
             }
         }
     }

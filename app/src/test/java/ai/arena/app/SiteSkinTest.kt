@@ -97,6 +97,40 @@ class SiteSkinTest {
     }
 
     @Test
+    fun `floating arrows ascend through answers and jump to bottom`() {
+        val source = script.readText()
+        // Кнопки живут в странице: полупрозрачные, скрываются, когда смотреть некуда.
+        assertTrue(source.contains("arena-nav-btn"))
+        assertTrue(source.contains("arena-nav-up"))
+        assertTrue(source.contains("arena-nav-down"))
+        assertTrue(source.contains("arena-nav-hidden"))
+        assertTrue(source.contains("backdrop-filter"))
+        // Приватность чтения: кнопки не перекрывают текст — держатся в полях по краям.
+        assertTrue(source.contains("position:fixed"))
+        assertTrue(source.contains("env(safe-area-inset-bottom)"))
+        // Подъём по ответам: каждое нажатие — на один ответ выше.
+        assertTrue(source.contains("function ascendToAnswer()"))
+        assertTrue(source.contains("ASCEND.index - 1"))
+        assertTrue(source.contains("window.__arenaResetAscent"))
+        // Вниз — к концу чата.
+        assertTrue(source.contains("window.__arenaScrollToEnd"))
+    }
+
+    @Test
+    fun `agent mode follows the last message instead of scrolling to answer`() {
+        val source = script.readText()
+        val viewModel = File(
+            "src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt",
+        ).readText()
+        assertTrue(source.contains("function isAgentMode()"))
+        assertTrue(source.contains("path === '/agent'"))
+        assertTrue(source.contains("window.__arenaFollowAgent"))
+        assertTrue(source.contains("function keepAgentBottom()"))
+        assertTrue(viewModel.contains("followAgentOutput"))
+        assertTrue(viewModel.contains("__arenaFollowAgent"))
+    }
+
+    @Test
     fun `site menu and diagnostics are wired`() {
         val viewModel = File(
             "src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt",

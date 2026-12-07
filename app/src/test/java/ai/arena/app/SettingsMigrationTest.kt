@@ -1,7 +1,6 @@
 package ai.arena.app
 
 import ai.arena.app.domain.model.AppSettings
-import ai.arena.app.domain.model.ProxySettings
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -31,31 +30,25 @@ class SettingsMigrationTest {
         """.trimIndent()
         val settings = json.decodeFromString<AppSettings>(old)
         assertEquals(0.5f, settings.temperature)
-        assertFalse(settings.proxy.enabled)
         assertTrue(settings.autoScrollToAnswer)
         assertTrue(settings.quickChatSwitcher)
     }
 
     @Test
-    fun `settings round trip keeps proxy`() {
-        val original = AppSettings().copy(
-            proxy = ProxySettings(
-                enabled = true,
-                serverId = "auto-1.2.3.4-8080",
-                saved = emptyList(),
-            ),
-        )
+    fun `settings round trip keeps custom values`() {
+        val original = AppSettings().copy(temperature = 0.3f, historyLimit = 12, autoScrollToAnswer = false)
         val restored = json.decodeFromString<AppSettings>(json.encodeToString(original))
-        assertEquals(original.proxy, restored.proxy)
-        assertTrue(restored.proxy.enabled)
+        assertEquals(original, restored)
+        assertEquals(0.3f, restored.temperature)
+        assertFalse(restored.autoScrollToAnswer)
     }
 
     @Test
     fun `unknown future fields do not break`() {
-        // Удалённые профильные поля из старых версий и незнакомые поля новых версий не мешают.
-        val future = """{"userName":"Аня","newFieldFromNewerVersion":{"x":1},"proxy":{"enabled":false}}"""
+        // Удалённые поля из старых версий (профиль, прокси) и незнакомые поля новых версий не мешают.
+        val future = """{"userName":"Аня","newFieldFromNewerVersion":{"x":1},"proxy":{"enabled":true}}"""
         val settings = json.decodeFromString<AppSettings>(future)
-        assertFalse(settings.proxy.enabled)
+        assertTrue(settings.autoScrollToAnswer)
         assertEquals(AppSettings().historyLimit, settings.historyLimit)
     }
 }

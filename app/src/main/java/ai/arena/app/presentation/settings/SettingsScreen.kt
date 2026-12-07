@@ -1,9 +1,5 @@
 package ai.arena.app.presentation.settings
 
-import ai.arena.app.data.proxy.ProxyApplier
-import ai.arena.app.domain.model.ProxyScheme
-import ai.arena.app.domain.model.ProxyServer
-import ai.arena.app.domain.model.ProxySettings
 import ai.arena.app.domain.model.ProviderType
 import ai.arena.app.presentation.components.ArenaTextField
 import ai.arena.app.presentation.components.ChoiceChip
@@ -35,16 +31,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -151,7 +142,6 @@ fun SettingsRoute(
                 }
 
                 item {
-                    ProxyCard(viewModel = viewModel)
                 }
 
                 item {
@@ -446,10 +436,17 @@ fun SettingsRoute(
                             onCheckedChange = { value -> viewModel.updateSettings { it.copy(speakResponses = value) } },
                         )
                         SwitchRow(
-                            label = "После ответа перематывать к его началу",
+                            label = "В чате перематывать к началу ответа",
                             checked = settings.autoScrollToAnswer,
                             onCheckedChange = { value ->
                                 viewModel.updateSettings { it.copy(autoScrollToAnswer = value) }
+                            },
+                        )
+                        SwitchRow(
+                            label = "В режиме «агент» держать экран у последнего сообщения",
+                            checked = settings.followAgentOutput,
+                            onCheckedChange = { value ->
+                                viewModel.updateSettings { it.copy(followAgentOutput = value) }
                             },
                         )
                         SwitchRow(
@@ -629,381 +626,5 @@ private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean
                 uncheckedBorderColor = TextTertiary,
             ),
         )
-    }
-}
-
-/** Прокси для сайта Arena AI: тумблер, выбор адреса, проверка и автоподбор. */
-@Composable
-private fun ProxyCard(viewModel: SettingsViewModel) {
-    val context = LocalContext.current
-    val ui by viewModel.ui.collectAsStateWithLifecycle()
-    val proxy = ui.settings.proxy
-    val checking = ui.proxyChecking
-    val result = ui.proxyResult
-    val progress = ui.proxyProgress
-
-    SettingsCard("Прокси для Arena AI") {
-        Text(
-            text = "Если сайт Arena AI не открывается у вашего оператора, включите прокси — " +
-                "встроенный браузер пойдёт через него. Действует только на приложение, " +
-                "остальные программы телефона работают напрямую.",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
-        )
-        Spacer(Modifier.height(8.dp))
-
-        SwitchRow(
-            label = "Использовать прокси",
-            checked = proxy.enabled,
-            onCheckedChange = viewModel::setProxyEnabled,
-        )
-        if (proxy.enabled && !ProxyApplier.isSupported()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "WebView на этом устройстве не поддерживает прокси. Обновите " +
-                    "«Android System WebView» в Play Маркете.",
-                style = MaterialTheme.typography.bodySmall,
-                color = ErrorRed,
-            )
-        }
-
-        if (proxy.enabled && proxy.selected() == null) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Адрес не выбран — выберите прокси из списка или введите свой.",
-                style = MaterialTheme.typography.bodySmall,
-                color = ErrorRed,
-            )
-        }
-
-        if (proxy.enabled) {
-            Spacer(Modifier.height(8.dp))
-            Text("Адрес", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-            Spacer(Modifier.height(6.dp))
-            // Стартовые адреса и подобранные автоматически — в одном списке без повторов.
-            val saved = (ProxyServer.all + proxy.saved).distinctBy { it.host + ":" + it.port }
-            saved.forEach { server ->
-                ProxyRow(
-                    server = server,
-                    selected = proxy.serverId == server.id,
-                    status = ui.proxyStatuses[server.id],
-                    checkingRow = ui.checkingServerId == server.id,
-                    onSelect = { viewModel.selectProxy(server.id) },
-                    onCheck = { viewModel.checkProxy(server) },
-                    // Удалить можно только подобранные адреса: стартовый список — подсказка.
-                    onDelete = if (server.id.startsWith("auto-")) {
-                        { viewModel.removeProxy(server.id) }
-                    } else {
-                        null
-                    },
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Text("Свой прокси", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProxyScheme.entries.forEach { scheme ->
-                    ChoiceChip(
-                        label = scheme.title,
-                        selected = if (proxy.serverId == ProxySettings.CUSTOM_ID) {
-                            proxy.customScheme == scheme
-                        } else {
-                            false
-                        },
-                        onClick = {
-                            viewModel.setCustomProxy(proxy.customHost, proxy.customPort, scheme)
-                        },
-                    )
-                }
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f)) {
-                    var host by remember(proxy.customHost) { mutableStateOf(proxy.customHost) }
-                    ArenaTextField(
-                        value = host,
-                        onValueChange = { value ->
-                            host = value
-                            viewModel.setCustomProxy(value, proxy.customPort, proxy.customScheme)
-                        },
-                        placeholder = "host, например 1.2.3.4",
-                    )
-                }
-                Box(Modifier.width(96.dp)) {
-                    var port by remember(proxy.customPort) { mutableStateOf(proxy.customPort.toString()) }
-                    ArenaTextField(
-                        value = port,
-                        onValueChange = { value ->
-                            port = value.filter { it.isDigit() }.take(5)
-                            viewModel.setCustomProxy(
-                                proxy.customHost,
-                                port.toIntOrNull() ?: 8080,
-                                proxy.customScheme,
-                            )
-                        },
-                        placeholder = "порт",
-                    )
-                }
-            }
-            Text(
-                text = "Только открытые прокси: WebView не умеет прокси с логином и паролем.",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextTertiary,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = viewModel::checkSelectedProxy,
-                enabled = !checking,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentBlue,
-                    contentColor = Color(0xFF062E6F),
-                ),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                if (checking) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = Color(0xFF062E6F),
-                    )
-                } else {
-                    Text("Проверить")
-                }
-            }
-            Button(
-                onClick = viewModel::checkAllProxies,
-                enabled = !checking,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SurfaceDark,
-                    contentColor = AccentBlue,
-                ),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Text("Проверить все")
-            }
-            Button(
-                onClick = viewModel::discoverProxy,
-                enabled = !checking,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SurfaceDark,
-                    contentColor = AccentBlue,
-                ),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Text("Подобрать")
-            }
-        }
-        progress?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
-
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = "Свежие прокси из интернета",
-            style = MaterialTheme.typography.labelLarge,
-            color = TextSecondary,
-        )
-        Text(
-            text = "Откройте, например, free-proxy-list.net, скопируйте адреса (по одному в строке) " +
-                "и вставьте сюда. Приложение проверит каждый: живые адреса сохранены, лучший включён.",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
-            modifier = Modifier.padding(top = 2.dp),
-        )
-        Spacer(Modifier.height(6.dp))
-        ArenaTextField(
-            value = ui.proxyListText,
-            onValueChange = viewModel::setProxyListText,
-            placeholder = "1.2.3.4:8080\n5.6.7.8:3128\n…",
-            singleLine = false,
-            minLines = 3,
-            maxLines = 8,
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 8.dp),
-        ) {
-            Button(
-                onClick = viewModel::checkProxyList,
-                enabled = !checking,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentBlue,
-                    contentColor = Color(0xFF062E6F),
-                ),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Text("Проверить список")
-            }
-            TextButton(onClick = { openInBrowser(context, ProxyServer.LIST_PAGE_URL) }) {
-                Text("Где взять адреса", color = AccentBlue)
-            }
-            TextButton(
-                onClick = {
-                    val clip = context.getSystemService(android.content.ClipboardManager::class.java)
-                    val text = clip?.primaryClip?.takeIf { it.itemCount > 0 }
-                        ?.getItemAt(0)?.coerceToText(context)?.toString()
-                    if (!text.isNullOrBlank()) viewModel.setProxyListText(text)
-                },
-            ) {
-                Text("Вставить из буфера", color = AccentBlue)
-            }
-        }
-        result?.let { check ->
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                color = if (check.ok) Color(0xFF12301F) else Color(0xFF3A1414),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        imageVector = if (check.ok) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
-                        contentDescription = null,
-                        tint = if (check.ok) SuccessGreen else ErrorRed,
-                        modifier = Modifier
-                            .padding(top = 1.dp)
-                            .size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = check.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (check.ok) SuccessGreen else ErrorRed,
-                        )
-                        Text(
-                            text = check.detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                }
-            }
-        }
-        Text(
-            text = ProxyServer.SMART_DNS_NOTE,
-            style = MaterialTheme.typography.labelSmall,
-            color = TextTertiary,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Text(
-            text = "Публичные прокси бесплатны, но недолговечны и небезопасны: не входите " +
-                "через них в банки. Если ничего не подошло — прогоните список ещё раз " +
-                "или возьмите свой прокси у провайдера.",
-            style = MaterialTheme.typography.labelSmall,
-            color = TextTertiary,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        if (proxy.saved.isNotEmpty()) {
-            TextButton(onClick = viewModel::clearSavedProxies) {
-                Text("Удалить сохранённые адреса", color = TextSecondary)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProxyRow(
-    server: ProxyServer,
-    selected: Boolean,
-    status: Boolean?,
-    checkingRow: Boolean,
-    onSelect: () -> Unit,
-    onCheck: () -> Unit,
-    onDelete: (() -> Unit)?,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onSelect)
-            .padding(vertical = 6.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(
-            selected = selected,
-            onClick = onSelect,
-            colors = RadioButtonDefaults.colors(
-                selectedColor = AccentBlue,
-                unselectedColor = TextTertiary,
-            ),
-        )
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = server.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextPrimary,
-            )
-            Text(
-                text = "${server.scheme.title} · ${server.host}:${server.port}",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-            )
-            if (server.note.isNotBlank()) {
-                Text(
-                    text = server.note,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextTertiary,
-                    maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (checkingRow) {
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .padding(horizontal = 8.dp)
-                    .size(16.dp),
-                strokeWidth = 2.dp,
-                color = AccentBlue,
-            )
-        } else {
-            // Зелёная точка — Arena AI отвечает через этот прокси, красная — нет.
-            if (status != null) {
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 6.dp)
-                        .size(9.dp)
-                        .background(
-                            if (status) SuccessGreen else ErrorRed,
-                            RoundedCornerShape(50),
-                        ),
-                )
-            }
-            IconButton(onClick = onCheck) {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = "Проверить этот прокси",
-                    tint = TextTertiary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        if (onDelete != null) {
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Outlined.Delete,
-                    contentDescription = "Удалить прокси",
-                    tint = TextTertiary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
     }
 }
