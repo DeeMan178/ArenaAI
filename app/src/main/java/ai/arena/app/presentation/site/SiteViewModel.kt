@@ -186,11 +186,17 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
      */
     private fun observeProxy() {
         launchSafely {
+            // Настройка автоскролла применяется при следующей загрузке страницы.
+            launchSafely {
+                settingsRepository.settings
+                    .map { it.autoScrollToAnswer }
+                    .distinctUntilChanged()
+                    .collect { autoScrollToAnswer = it }
+            }
             settingsRepository.settings
                 .map { it.proxy }
                 .distinctUntilChanged()
                 .collect { next ->
-                    autoScrollToAnswer = settingsRepository.current().autoScrollToAnswer
                     val previous = synchronized(proxyLock) { proxySettings }
                     val view = webView ?: return@collect
                     // Первая выдача настроек и запись того же адреса — не повод перезагружать сайт.

@@ -685,11 +685,21 @@ private fun ProxyCard(viewModel: SettingsViewModel) {
             )
         }
 
+        if (proxy.enabled && proxy.selected() == null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Адрес не выбран — выберите прокси из списка или введите свой.",
+                style = MaterialTheme.typography.bodySmall,
+                color = ErrorRed,
+            )
+        }
+
         if (proxy.enabled) {
             Spacer(Modifier.height(8.dp))
             Text("Адрес", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
             Spacer(Modifier.height(6.dp))
-            val saved = proxy.saved.ifEmpty { ProxyServer.all }
+            // Стартовые адреса и подобранные автоматически — в одном списке без повторов.
+            val saved = (ProxyServer.all + proxy.saved).distinctBy { it.host + ":" + it.port }
             saved.forEach { server ->
                 ProxyRow(
                     server = server,

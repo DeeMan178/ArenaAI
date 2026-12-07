@@ -1,5 +1,6 @@
 package ai.arena.app.data.proxy
 
+import ai.arena.app.domain.model.ProxyScheme
 import ai.arena.app.domain.model.ProxySettings
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -32,11 +33,14 @@ object ProxyApplier {
             clear()
             return false
         }
+        // ProxyConfig знает схемы HTTP, HTTPS и SOCKS: для SOCKS5 пишем «socks://».
+        val rule = if (server.scheme == ProxyScheme.SOCKS5) {
+            "socks://${server.host}:${server.port}"
+        } else {
+            server.url
+        }
         val config = runCatching {
-            ProxyConfig.Builder().addProxyRule(server.url).build()
-        }.recoverCatching {
-            // Некоторые сборки WebView знают только «socks://», а не «socks5://».
-            ProxyConfig.Builder().addProxyRule("socks://${server.host}:${server.port}").build()
+            ProxyConfig.Builder().addProxyRule(rule).build()
         }.getOrNull() ?: return false
         applyConfig {
             // Слушатель подтверждает, что новые соединения пойдут через прокси.

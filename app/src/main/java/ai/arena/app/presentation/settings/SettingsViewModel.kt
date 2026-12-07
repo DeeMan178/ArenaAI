@@ -158,10 +158,9 @@ class SettingsViewModel(
             settingsRepository.update { current ->
                 // Если адрес ещё не выбран, включаем первый профиль из списка.
                 val proxy = current.proxy
-                val serverId = proxy.serverId.ifBlank {
-                    proxy.saved.firstOrNull()?.id ?: ProxySettings.CUSTOM_ID
-                }
-                val saved = if (proxy.saved.isEmpty() && proxy.serverId.isBlank()) ProxyServer.all else proxy.saved
+                // Включаем первый профиль, если адрес ещё не выбран: понятно, что пойдёт по прокси.
+                val saved = if (proxy.serverId.isBlank() && proxy.saved.isEmpty()) ProxyServer.all else proxy.saved
+                val serverId = proxy.serverId.ifBlank { saved.firstOrNull()?.id.orEmpty() }
                 current.copy(
                     proxy = proxy.copy(enabled = enabled, serverId = serverId, saved = saved),
                 )
