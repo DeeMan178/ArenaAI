@@ -29,6 +29,8 @@ jobs:
         run: |
           if [ -f app/arena-debug.p12 ]; then
             echo "Постоянная подпись: app/arena-debug.p12 найден."
+            keytool -list -v -keystore app/arena-debug.p12 -storepass android \
+              -alias arena-debug | grep -E "Alias name|Certificate fingerprints|SHA1:|SHA256:" -A1 || true
           else
             echo "::warning title=Signing::Постоянного ключа нет — Android не даст обновить ранее установленную сборку."
           fi
@@ -128,6 +130,23 @@ jobs:
               printf '::error title=Lab build error::%s\n' "${line//\%/%25}"
             done
             exit "$status"
+          fi
+
+      # Проверяем, что lab-сборка подписана постоянным ключом, а не отладочным:
+      # от этого зависит, встанет ли следующая сборка обновлением поверх предыдущей.
+      - name: Verify lab APK signature
+        shell: bash
+        run: |
+          apk=$(ls app/build/outputs/apk/lab/*.apk | head -1)
+          echo "APK: $apk"
+          "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "$apk" \
+            | grep -E "Verified using|Signer #1 certificate SHA-256" || true
+          fp=$("$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "$apk" \
+            | grep -oE "certificate SHA-256 digest: [0-9a-f]+" | head -1 | awk '{print $NF}')
+          echo "SHA-256 подписи: $fp"
+          if [ "$fp" != "98d85db93116373b9ffc8b0549c5f0387ec5018453efa69d49154a8697b90037" ]; then
+            echo "::error title=Signing::lab APK подписан не постоянным ключом ($fp) — обновление поверх не встанет."
+            exit 1
           fi
 
       - name: Prepare downloadable APKs
