@@ -50,7 +50,20 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Build APK
-        run: gradle --no-daemon --stacktrace assembleDebug
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace assembleDebug 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if ((status != 0)); then
+            {
+              echo "### Gradle build failed (exit $status)"
+              echo '```'
+              grep -E "^e: |error:|^FAILURE:|What went wrong|Caused by:|> Task .* FAILED" build.log | head -60
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          fi
 
       - name: Prepare downloadable APK
         shell: bash
