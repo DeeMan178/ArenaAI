@@ -739,6 +739,16 @@
     });
   };
 
+  /**
+   * Режим «агент»: пока агент работает, экран остаётся внизу и подтягивается к каждому
+   * новому сообщению — не нужно постоянно прокручивать вручную.
+   */
+  function keepAgentBottom() {
+    if (window.__arenaFollowAgent === false) return;
+    if (!isAgentMode() || !GEN.active) return;
+    window.__arenaScrollToEnd();
+  }
+
   var NAV_TIMER = null;
   function scheduleNav() {
     if (NAV_TIMER) return;
