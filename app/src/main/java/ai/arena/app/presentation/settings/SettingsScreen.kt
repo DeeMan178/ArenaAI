@@ -44,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -705,7 +706,10 @@ private fun ProxyCard(viewModel: SettingsViewModel) {
                 ProxyRow(
                     server = server,
                     selected = proxy.serverId == server.id,
+                    status = ui.proxyStatuses[server.id],
+                    checkingRow = ui.checkingServerId == server.id,
                     onSelect = { viewModel.selectProxy(server.id) },
+                    onCheck = { viewModel.checkProxy(server) },
                     // Удалить можно только подобранные адреса: стартовый список — подсказка.
                     onDelete = if (server.id.startsWith("auto-")) {
                         { viewModel.removeProxy(server.id) }
@@ -775,7 +779,7 @@ private fun ProxyCard(viewModel: SettingsViewModel) {
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = viewModel::checkProxy,
+                onClick = viewModel::checkSelectedProxy,
                 enabled = !checking,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = AccentBlue,
@@ -794,6 +798,17 @@ private fun ProxyCard(viewModel: SettingsViewModel) {
                 }
             }
             Button(
+                onClick = viewModel::checkAllProxies,
+                enabled = !checking,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SurfaceDark,
+                    contentColor = AccentBlue,
+                ),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text("Проверить все")
+            }
+            Button(
                 onClick = viewModel::discoverProxy,
                 enabled = !checking,
                 colors = ButtonDefaults.buttonColors(
@@ -802,7 +817,7 @@ private fun ProxyCard(viewModel: SettingsViewModel) {
                 ),
                 shape = RoundedCornerShape(16.dp),
             ) {
-                Text("Подобрать прокси")
+                Text("Подобрать")
             }
         }
         progress?.let {
@@ -917,7 +932,10 @@ private fun ProxyCard(viewModel: SettingsViewModel) {
 private fun ProxyRow(
     server: ProxyServer,
     selected: Boolean,
+    status: Boolean?,
+    checkingRow: Boolean,
     onSelect: () -> Unit,
+    onCheck: () -> Unit,
     onDelete: (() -> Unit)?,
 ) {
     Row(
@@ -954,6 +972,36 @@ private fun ProxyRow(
                     color = TextTertiary,
                     maxLines = 2,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (checkingRow) {
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .size(16.dp),
+                strokeWidth = 2.dp,
+                color = AccentBlue,
+            )
+        } else {
+            // Зелёная точка — Arena AI отвечает через этот прокси, красная — нет.
+            if (status != null) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .size(9.dp)
+                        .background(
+                            if (status) SuccessGreen else ErrorRed,
+                            RoundedCornerShape(50),
+                        ),
+                )
+            }
+            IconButton(onClick = onCheck) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = "Проверить этот прокси",
+                    tint = TextTertiary,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

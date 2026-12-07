@@ -44,6 +44,10 @@ data class SettingsUiState(
     val proxyListText: String = "",
     /** Сколько живых адресов нашлось в последнем списке. */
     val proxyListAlive: Int = 0,
+    /** Результат проверки каждого адреса: id профиля → работает ли Arena AI. */
+    val proxyStatuses: Map<String, Boolean> = emptyMap(),
+    /** Какой адрес проверяется прямо сейчас (для спиннера в его строке). */
+    val checkingServerId: String? = null,
 )
 
 /** Настройки: провайдер, API-ключ, модель, параметры генерации, интерфейс. */
@@ -212,8 +216,67 @@ class SettingsViewModel(
         }
     }
 
+    /** Проверка одного адреса: зелёная отметка у него появится по результату. */
+    fun checkProxy(server: ProxyServer) {
+        launchSafely(onError = ::showError) {
+            _ui.update { it.copy(checkingServerId = server.id) }
+            val result = proxyTester.check(server)
+            _ui.update {
+                it.copy(
+                    checkingServerId = null,
+                    proxyStatuses = it.proxyStatuses + (server.id to result.ok),
+                    proxyResult = result,
+                )
+            }
+        }
+    }
+
+    /** Проверить все сохранённые адреса подряд: видно, какие ещё живые. */
+    fun checkAllProxies() {
+        launchSafely(onError = ::showError) {
+            val settings = _ui.value.settings
+            val servers = (ProxyServer.all + settings.proxy.saved).distinctBy { it.host + ":" + it.port }
+            if (servers.isEmpty()) return@launchSafely
+            _ui.update { it.copy(proxyChecking = true, proxyStatuses = emptyMap()) }
+            var alive = 0
+            servers.forEachIndexed { index, server ->
+                _ui.update {
+                    it.copy(
+                        checkingServerId = server.id,
+                        proxyProgress = "проверено ${index} из ${servers.size}",
+                    )
+                }
+                val result = proxyTester.check(server)
+                if (result.ok) alive++
+                _ui.update {
+                    it.copy(proxyStatuses = it.proxyStatuses + (server.id to result.ok))
+                }
+            }
+            _ui.update {
+                it.copy(
+                    proxyChecking = false,
+                    checkingServerId = null,
+                    proxyProgress = null,
+                    proxyResult = ProxyCheckResult(
+                        ok = alive > 0,
+                        title = if (alive > 0) {
+                            "Работают $alive из ${servers.size}"
+                        } else {
+                            "Ни один адрес не пропускает к Arena AI"
+                        },
+                        detail = if (alive > 0) {
+                            "Живые отмечены зелёным — выберите любой из них."
+                        } else {
+                            "Возьмите свежие адреса из списка в интернете и проверьте их ниже."
+                        },
+                    ),
+                )
+            }
+        }
+    }
+
     /** Проверка выбранного прокси настоящим запросом к Arena AI. */
-    fun checkProxy() {
+    fun checkSelectedProxy() {
         launchSafely(onError = ::showError) {
             val current = _ui.value.settings.proxy
             _ui.update { it.copy(proxyChecking = true, proxyResult = null, proxyProgress = null) }
