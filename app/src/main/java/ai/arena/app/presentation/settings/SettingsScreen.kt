@@ -870,6 +870,16 @@ private fun ProxyCard(viewModel: SettingsViewModel) {
             TextButton(onClick = { openInBrowser(context, ProxyServer.LIST_PAGE_URL) }) {
                 Text("Где взять адреса", color = AccentBlue)
             }
+            TextButton(
+                onClick = {
+                    val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+                    val text = clip?.primaryClip?.takeIf { it.itemCount > 0 }
+                        ?.getItemAt(0)?.coerceToText(context)?.toString()
+                    if (!text.isNullOrBlank()) viewModel.setProxyListText(text)
+                },
+            ) {
+                Text("Вставить из буфера", color = AccentBlue)
+            }
         }
         result?.let { check ->
             Spacer(Modifier.height(8.dp))
