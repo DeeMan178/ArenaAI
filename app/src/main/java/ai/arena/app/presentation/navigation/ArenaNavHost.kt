@@ -103,6 +103,7 @@ fun ArenaNavHost(container: AppContainer) {
                     chatViewModel.openChat(id)
                     navController.navigate(Routes.CHAT) { launchSingleTop = true }
                 },
+                quickChatSwitcher = settingsUi.settings.quickChatSwitcher,
             )
         }
         composable(Routes.CHAT) {
@@ -112,6 +113,7 @@ fun ArenaNavHost(container: AppContainer) {
                 notebooksViewModel = notebooksViewModel,
                 navController = navController,
                 onStartArenaLogin = arenaLoginViewModel::start,
+                autoScrollToAnswer = settingsUi.settings.autoScrollToAnswer,
             )
         }
         composable(Routes.NOTEBOOKS) {

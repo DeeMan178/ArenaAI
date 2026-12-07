@@ -1,5 +1,9 @@
 package ai.arena.app.presentation.settings
 
+import ai.arena.app.data.proxy.ProxyApplier
+import ai.arena.app.domain.model.ProxyScheme
+import ai.arena.app.domain.model.ProxyServer
+import ai.arena.app.domain.model.ProxySettings
 import ai.arena.app.domain.model.ProviderType
 import ai.arena.app.presentation.components.ArenaTextField
 import ai.arena.app.presentation.components.ChoiceChip
@@ -36,6 +40,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -139,6 +146,10 @@ fun SettingsRoute(
                             },
                         )
                     }
+                }
+
+                item {
+                    ProxyCard(viewModel = viewModel, fallbackSaved = settings.proxy.saved)
                 }
 
                 item {
@@ -452,6 +463,20 @@ fun SettingsRoute(
                             checked = settings.speakResponses,
                             onCheckedChange = { value -> viewModel.updateSettings { it.copy(speakResponses = value) } },
                         )
+                        SwitchRow(
+                            label = "После ответа перематывать к его началу",
+                            checked = settings.autoScrollToAnswer,
+                            onCheckedChange = { value ->
+                                viewModel.updateSettings { it.copy(autoScrollToAnswer = value) }
+                            },
+                        )
+                        SwitchRow(
+                            label = "Быстрый выбор чатов по нажатию на название",
+                            checked = settings.quickChatSwitcher,
+                            onCheckedChange = { value ->
+                                viewModel.updateSettings { it.copy(quickChatSwitcher = value) }
+                            },
+                        )
                     }
                 }
 
@@ -622,5 +647,258 @@ private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean
                 uncheckedBorderColor = TextTertiary,
             ),
         )
+    }
+}
+
+/** Прокси для сайта Arena AI: тумблер, выбор адреса, проверка и автоподбор. */
+@Composable
+private fun ProxyCard(viewModel: SettingsViewModel, fallbackSaved: List<ProxyServer>) {
+    val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val proxy = ui.settings.proxy
+    val checking = ui.proxyChecking
+    val result = ui.proxyResult
+    val progress = ui.proxyProgress
+
+    SettingsCard("Прокси для Arena AI") {
+        Text(
+            text = "Если сайт Arena AI не открывается у вашего оператора, включите прокси — " +
+                "встроенный браузер пойдёт через него. Действует только на приложение, " +
+                "остальные программы телефона работают напрямую.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+        )
+        Spacer(Modifier.height(8.dp))
+
+        SwitchRow(
+            label = "Использовать прокси",
+            checked = proxy.enabled,
+            onCheckedChange = viewModel::setProxyEnabled,
+        )
+        if (proxy.enabled && !ProxyApplier.isSupported()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "WebView на этом устройстве не поддерживает прокси. Обновите " +
+                    "«Android System WebView» в Play Маркете.",
+                style = MaterialTheme.typography.bodySmall,
+                color = ErrorRed,
+            )
+        }
+
+        if (proxy.enabled) {
+            Spacer(Modifier.height(8.dp))
+            Text("Адрес", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+            Spacer(Modifier.height(6.dp))
+            val saved = proxy.saved.ifEmpty { fallbackSaved.ifEmpty { ProxyServer.all } }
+            saved.forEach { server ->
+                ProxyRow(
+                    server = server,
+                    selected = proxy.serverId == server.id,
+                    onSelect = { viewModel.selectProxy(server.id) },
+                    onDelete = if (proxy.saved.any { it.id == server.id }) {
+                        { viewModel.removeProxy(server.id) }
+                    } else {
+                        null
+                    },
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text("Свой прокси", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ProxyScheme.entries.forEach { scheme ->
+                    ChoiceChip(
+                        label = scheme.title,
+                        selected = if (proxy.serverId == ProxySettings.CUSTOM_ID) {
+                            proxy.customScheme == scheme
+                        } else {
+                            false
+                        },
+                        onClick = {
+                            viewModel.setCustomProxy(proxy.customHost, proxy.customPort, scheme)
+                        },
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    var host by remember(proxy.customHost) { mutableStateOf(proxy.customHost) }
+                    ArenaTextField(
+                        value = host,
+                        onValueChange = { value ->
+                            host = value
+                            viewModel.setCustomProxy(value, proxy.customPort, proxy.customScheme)
+                        },
+                        placeholder = "host, например 1.2.3.4",
+                    )
+                }
+                Box(Modifier.width(96.dp)) {
+                    var port by remember(proxy.customPort) { mutableStateOf(proxy.customPort.toString()) }
+                    ArenaTextField(
+                        value = port,
+                        onValueChange = { value ->
+                            port = value.filter { it.isDigit() }.take(5)
+                            viewModel.setCustomProxy(
+                                proxy.customHost,
+                                port.toIntOrNull() ?: 8080,
+                                proxy.customScheme,
+                            )
+                        },
+                        placeholder = "порт",
+                    )
+                }
+            }
+            Text(
+                text = "Только открытые прокси: WebView не умеет прокси с логином и паролем.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextTertiary,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = viewModel::checkProxy,
+                enabled = !checking,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentBlue,
+                    contentColor = Color(0xFF062E6F),
+                ),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                if (checking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color(0xFF062E6F),
+                    )
+                } else {
+                    Text("Проверить")
+                }
+            }
+            Button(
+                onClick = viewModel::discoverProxy,
+                enabled = !checking,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SurfaceDark,
+                    contentColor = AccentBlue,
+                ),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text("Подобрать прокси")
+            }
+        }
+        progress?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        result?.let { check ->
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = if (check.ok) Color(0xFF12301F) else Color(0xFF3A1414),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(
+                        imageVector = if (check.ok) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = if (check.ok) SuccessGreen else ErrorRed,
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = check.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (check.ok) SuccessGreen else ErrorRed,
+                        )
+                        Text(
+                            text = check.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = "Публичные прокси бесплатны, но недолговечны и небезопасны: не входите " +
+                "через них в банки. Если ничего не подошло — подберите адрес ещё раз " +
+                "или возьмите свой прокси у провайдера.",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextTertiary,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun ProxyRow(
+    server: ProxyServer,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onSelect)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onSelect,
+            colors = RadioButtonDefaults.colors(
+                selectedColor = AccentBlue,
+                unselectedColor = TextTertiary,
+            ),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = server.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextPrimary,
+            )
+            Text(
+                text = "${server.scheme.title} · ${server.host}:${server.port}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+            if (server.note.isNotBlank()) {
+                Text(
+                    text = server.note,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = "Удалить прокси",
+                    tint = TextTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
     }
 }

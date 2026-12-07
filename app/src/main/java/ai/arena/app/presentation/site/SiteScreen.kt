@@ -103,6 +103,7 @@ fun SiteRoute(
     showApiSections: Boolean,
     onToggleApiSections: (Boolean) -> Unit,
     onOpenApiChat: (String) -> Unit,
+    quickChatSwitcher: Boolean = true,
 ) {
     val ui by siteViewModel.ui.collectAsStateWithLifecycle()
     val customView by siteViewModel.customView.collectAsStateWithLifecycle()
@@ -263,7 +264,11 @@ fun SiteRoute(
                     .background(Graphite),
             ) {
                 SiteTopBar(
-                    title = "Arena AI",
+                    title = ui.chatTitle.ifBlank { "Arena AI" },
+                    recentChats = ui.siteChats.take(5),
+                    quickSwitcher = quickChatSwitcher,
+                    onOpenRecentChat = { chat -> siteViewModel.openSiteChat(chat) },
+                    onOpenHistory = { siteViewModel.openSiteMenu { scope.launch { drawerState.open() } } },
                     drawerOpen = drawerState.isOpen,
                     // Основная кнопка меню — меню сайта; меню приложения — справа, в той же строке.
                     onMenu = { siteViewModel.openSiteMenu { scope.launch { drawerState.open() } } },
@@ -316,6 +321,10 @@ fun SiteRoute(
                         appMenuExpanded = false
                         showDiagnostics = true
                     },
+                    onScrollToAnswer = {
+                        appMenuExpanded = false
+                        siteViewModel.scrollToAnswerStart()
+                    },
                 )
 
                 if (ui.loading && !ui.firstLoad) {
@@ -344,8 +353,10 @@ fun SiteRoute(
                     }
                     if (ui.error) {
                         SiteError(
+                            proxyHint = siteViewModel.proxyEnabled() && !ui.proxyFailed,
                             onRetry = siteViewModel::reload,
                             onOpenInBrowser = { openUrl(context, ui.url) },
+                            onOpenProxy = { navigate(Routes.SETTINGS) },
                         )
                     }
                 }
@@ -654,7 +665,12 @@ private fun SiteLoading() {
 }
 
 @Composable
-private fun SiteError(onRetry: () -> Unit, onOpenInBrowser: () -> Unit) {
+private fun SiteError(
+    proxyHint: Boolean,
+    onRetry: () -> Unit,
+    onOpenInBrowser: () -> Unit,
+    onOpenProxy: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -666,7 +682,13 @@ private fun SiteError(onRetry: () -> Unit, onOpenInBrowser: () -> Unit) {
         EmptyState(
             icon = Icons.Outlined.CloudOff,
             title = "Не удалось загрузить сайт",
-            subtitle = "Проверьте подключение к интернету и попробуйте ещё раз.",
+            subtitle = if (proxyHint) {
+                "Соединение не проходит через прокси: он мог перестать работать. " +
+                    "Проверьте прокси в настройках или выберите другой."
+            } else {
+                "Проверьте подключение к интернету и попробуйте ещё раз. " +
+                    "Если сайт Arena AI недоступен у вашего оператора, включите прокси в настройках."
+            },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
@@ -688,6 +710,16 @@ private fun SiteError(onRetry: () -> Unit, onOpenInBrowser: () -> Unit) {
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text("Открыть в браузере")
+            }
+            Button(
+                onClick = onOpenProxy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SurfaceDark,
+                    contentColor = AccentBlue,
+                ),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text("Настроить прокси")
             }
         }
     }

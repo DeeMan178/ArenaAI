@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,6 +67,7 @@ internal fun AppMenu(
     onNotebooks: () -> Unit,
     onLogout: () -> Unit,
     onDiagnostics: () -> Unit,
+    onScrollToAnswer: () -> Unit,
 ) {
     Box {
         DropdownMenu(
@@ -77,6 +79,7 @@ internal fun AppMenu(
             MenuHeader("Arena AI")
             MenuItem(Icons.Outlined.Edit, "Новый чат", onNewChat)
             MenuItem(Icons.Outlined.Refresh, "Обновить страницу", onReload)
+            MenuItem(Icons.Outlined.VerticalAlignTop, "К началу ответа", onScrollToAnswer)
             MenuItem(Icons.Outlined.OpenInBrowser, "Открыть в браузере", onOpenInBrowser)
             MenuDivider()
             MenuHeader("Разделы сайта")

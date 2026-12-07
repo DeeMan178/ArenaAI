@@ -1,10 +1,15 @@
 package ai.arena.app.presentation.settings
 
+import ai.arena.app.data.proxy.ProxyCheckResult
+import ai.arena.app.data.proxy.ProxyTester
 import ai.arena.app.presentation.launchSafely
 import ai.arena.app.data.remote.toUserMessage
 import ai.arena.app.domain.model.AppSettings
 import ai.arena.app.domain.model.ModelInfo
 import ai.arena.app.domain.model.ProviderConfig
+import ai.arena.app.domain.model.ProxyScheme
+import ai.arena.app.domain.model.ProxyServer
+import ai.arena.app.domain.model.ProxySettings
 import ai.arena.app.domain.model.ProviderType
 import ai.arena.app.domain.model.prettifyModelName
 import ai.arena.app.domain.repository.ChatRepository
@@ -29,12 +34,19 @@ data class SettingsUiState(
     val modelsLoading: Boolean = false,
     val modelsError: String? = null,
     val notice: String? = null,
+    /** Идёт проверка прокси или подбор. */
+    val proxyChecking: Boolean = false,
+    /** Последняя проверка: зелёная или красная плашка в настройках. */
+    val proxyResult: ProxyCheckResult? = null,
+    /** Сколько адресов проверено при подборе: «проверено 24 из 96». */
+    val proxyProgress: String? = null,
 )
 
 /** Настройки: провайдер, API-ключ, модель, параметры генерации, интерфейс. */
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val chatRepository: ChatRepository,
+    private val proxyTester: ProxyTester = ProxyTester(),
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(SettingsUiState())
@@ -135,6 +147,160 @@ class SettingsViewModel(
         launchSafely(onError = ::showError) {
             chatRepository.deleteAllChats()
             _ui.update { it.copy(notice = "История чатов очищена") }
+        }
+    }
+
+    // ---------- Прокси ----------
+
+    /** Включить или выключить прокси для сайта Arena AI. */
+    fun setProxyEnabled(enabled: Boolean) {
+        launchSafely(onError = ::showError) {
+            settingsRepository.update { current ->
+                // Если адрес ещё не выбран, включаем первый профиль из списка.
+                val proxy = current.proxy
+                val serverId = proxy.serverId.ifBlank {
+                    proxy.saved.firstOrNull()?.id ?: ProxySettings.CUSTOM_ID
+                }
+                val saved = if (proxy.saved.isEmpty() && proxy.serverId.isBlank()) ProxyServer.all else proxy.saved
+                current.copy(
+                    proxy = proxy.copy(enabled = enabled, serverId = serverId, saved = saved),
+                )
+            }
+            _ui.update { it.copy(proxyResult = null) }
+        }
+    }
+
+    /** Выбрать профиль прокси: адрес из списка или свой. */
+    fun selectProxy(serverId: String) {
+        _ui.update { it.copy(proxyResult = null) }
+        updateProxy { it.copy(serverId = serverId) }
+    }
+
+    fun setCustomProxy(host: String, port: Int, scheme: ProxyScheme) {
+        _ui.update { it.copy(proxyResult = null) }
+        updateProxy {
+            it.copy(
+                customHost = host.trim(),
+                customPort = port,
+                customScheme = scheme,
+                serverId = ProxySettings.CUSTOM_ID,
+            )
+        }
+    }
+
+    /** Сохранить профиль, подобранный автоматически, и перейти на него. */
+    fun saveProxy(server: ProxyServer) {
+        updateProxy { proxy ->
+            val exists = proxy.saved.any { it.id == server.id }
+            proxy.copy(
+                saved = (proxy.saved.filterNot { it.id == server.id } + server).takeLast(20),
+                serverId = server.id,
+                enabled = true,
+            )
+        }
+    }
+
+    fun removeProxy(serverId: String) {
+        updateProxy { proxy ->
+            proxy.copy(
+                saved = proxy.saved.filterNot { it.id == serverId },
+                serverId = if (proxy.serverId == serverId) "" else proxy.serverId,
+            )
+        }
+    }
+
+    /** Проверка выбранного прокси настоящим запросом к Arena AI. */
+    fun checkProxy() {
+        launchSafely(onError = ::showError) {
+            val current = _ui.value.settings.proxy
+            _ui.update { it.copy(proxyChecking = true, proxyResult = null, proxyProgress = null) }
+            val result = if (current.enabled) {
+                val server = current.selected()
+                if (server == null) {
+                    ProxyCheckResult(
+                        ok = false,
+                        title = "Прокси не выбран",
+                        detail = "Выберите адрес из списка, введите свой или подберите рабочий.",
+                    )
+                } else {
+                    proxyTester.check(server)
+                }
+            } else {
+                // Прокси выключен: показываем, доступен ли сайт напрямую.
+                proxyTester.checkDirect()
+            }
+            _ui.update { it.copy(proxyChecking = false, proxyResult = result) }
+        }
+    }
+
+    /**
+     * Подбор рабочего прокси из публичных списков. Проверяется именно доступ к Arena AI,
+     * а найденные адреса сохраняются профилями и сразу включаются.
+     */
+    fun discoverProxy() {
+        launchSafely(onError = ::showError) {
+            _ui.update {
+                it.copy(proxyChecking = true, proxyResult = null, proxyProgress = "читаю списки прокси…")
+            }
+            val found = runCatching {
+                proxyTester.discover(
+                    wanted = 3,
+                    onCandidate = { checked, total ->
+                        _ui.update { it.copy(proxyProgress = "проверено $checked из $total") }
+                    },
+                )
+            }.getOrElse { error ->
+                _ui.update {
+                    it.copy(
+                        proxyChecking = false,
+                        proxyProgress = null,
+                        proxyResult = ProxyCheckResult(
+                            ok = false,
+                            title = "Не удалось подобрать прокси",
+                            detail = error.message ?: "проверьте подключение к интернету",
+                        ),
+                    )
+                }
+                return@launchSafely
+            }
+            if (found.isEmpty()) {
+                _ui.update {
+                    it.copy(
+                        proxyChecking = false,
+                        proxyProgress = null,
+                        proxyResult = ProxyCheckResult(
+                            ok = false,
+                            title = "Рабочих прокси не нашлось",
+                            detail = "Публичные адреса меняются каждый час — попробуйте ещё раз или введите свой прокси.",
+                        ),
+                    )
+                }
+                return@launchSafely
+            }
+            val best = found.first()
+            updateProxy { proxy ->
+                val merged = (proxy.saved + found).distinctBy { it.host + ":" + it.port }.takeLast(20)
+                proxy.copy(saved = merged, serverId = best.id, enabled = true)
+            }
+            _ui.update {
+                it.copy(
+                    proxyChecking = false,
+                    proxyProgress = null,
+                    proxyResult = ProxyCheckResult(
+                        ok = true,
+                        title = "Найдено рабочих прокси: ${found.size}",
+                        detail = "Выбран ${best.url} — ${best.note.ifBlank { "готов к работе" }}",
+                    ),
+                )
+            }
+        }
+    }
+
+    fun clearProxyResult() = _ui.update { it.copy(proxyResult = null, proxyProgress = null) }
+
+    private fun updateProxy(transform: (ProxySettings) -> ProxySettings) {
+        launchSafely(onError = ::showError) {
+            settingsRepository.update { it.copy(proxy = transform(it.proxy)) }
         }
     }
 

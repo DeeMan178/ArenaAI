@@ -64,10 +64,139 @@ data class AppSettings(
     val siteGeminiSkin: Boolean = true,
     /** Показывать в меню разделы, которые работают через API-ключ. */
     val showApiSections: Boolean = false,
+    /** Прокси для сайта Arena AI (встроенного браузера). Выключен — соединение прямое. */
+    val proxy: ProxySettings = ProxySettings(),
+    /** После ответа модели перематывать экран к началу ответа. */
+    val autoScrollToAnswer: Boolean = true,
+    /** Клик по названию чата в шапке открывает быстрый выбор последних чатов. */
+    val quickChatSwitcher: Boolean = true,
 ) {
     val activeConfig: ProviderConfig
         get() = providers[activeProvider] ?: defaultProviders().getValue(activeProvider)
 }
+
+/**
+ * Настройки прокси. WebView не умеет прокси с логином и паролем (Chromium не проходит
+ * авторизацию прокси), поэтому поддерживаются только открытые прокси: HTTP/HTTPS/SOCKS5.
+ */
+@Serializable
+data class ProxySettings(
+    val enabled: Boolean = false,
+    /** ID выбранного профиля из [saved]; "custom" — свой адрес из [customHost]/[customPort]. */
+    val serverId: String = "",
+    val customHost: String = "",
+    val customPort: Int = 8080,
+    val customScheme: ProxyScheme = ProxyScheme.HTTP,
+    /** Профили прокси: добавленные вручную и подобранные автоматически. */
+    val saved: List<ProxyServer> = emptyList(),
+) {
+    /** Выбранный профиль: из сохранённых или свой адрес. */
+    fun selected(): ProxyServer? {
+        if (serverId == CUSTOM_ID) {
+            return ProxyServer(
+                id = CUSTOM_ID,
+                title = "Свой прокси",
+                host = customHost.trim(),
+                port = customPort,
+                scheme = customScheme,
+                note = "адрес, указанный вручную",
+            ).takeIf { it.host.isNotBlank() && it.isValid() }
+        }
+        if (serverId.isBlank()) return null
+        return saved.firstOrNull { it.id == serverId }
+    }
+
+    companion object {
+        const val CUSTOM_ID = "custom"
+    }
+}
+
+@Serializable
+enum class ProxyScheme(val title: String, val prefix: String) {
+    HTTP("HTTP", "http"),
+    HTTPS("HTTPS", "https"),
+    SOCKS5("SOCKS5", "socks5"),
+}
+
+/**
+ * Профиль прокси. У бесплатных открытых прокси нет гарантий: адрес живёт от часов до дней,
+ * поэтому список — это лишь стартовые точки, а проверить и заменить адрес можно в настройках.
+ */
+@Serializable
+data class ProxyServer(
+    val id: String,
+    val title: String,
+    val host: String,
+    val port: Int,
+    val scheme: ProxyScheme = ProxyScheme.HTTP,
+    val note: String = "",
+) {
+    /** Строка для ProxyConfig WebView: scheme://host:port */
+    val url: String
+        get() = "${scheme.prefix}://$host:$port"
+
+    fun isValid(): Boolean =
+        host.isNotBlank() &&
+            !host.contains(' ') &&
+            port in 1..65535 &&
+            Regex("^[A-Za-z0-9.\\-:]+$").matches(host)
+
+    companion object {
+        /**
+         * Стартовые адреса, с которых удобно начать. Публичные открытые прокси недолговечны:
+         * перед использованием проверяйте их кнопкой «Проверить», а свежие адреса подбирайте
+         * кнопкой «Подобрать прокси» (список публичных источников — в [SOURCES]).
+         */
+        val all: List<ProxyServer> = listOf(
+            ProxyServer(
+                id = "eu-http",
+                title = "Европа, HTTP",
+                host = "proxy.fineproxy.org",
+                port = 8000,
+                scheme = ProxyScheme.HTTP,
+                note = "один из адресов европейского шлюза; живёт недолго — проверьте его и при необходимости подберите новый",
+            ),
+            ProxyServer(
+                id = "eu-socks",
+                title = "Европа, SOCKS5",
+                host = "socks.fineproxy.org",
+                port = 1080,
+                scheme = ProxyScheme.SOCKS5,
+                note = "SOCKS5 не добавляет заголовков к трафику и обычно устойчивее HTTP-прокси",
+            ),
+            ProxyServer(
+                id = "us-http",
+                title = "США, HTTP",
+                host = "proxy.proxyscrape.com",
+                port = 8080,
+                scheme = ProxyScheme.HTTP,
+                note = "выход в США — если сайт капризничает с европейскими адресами",
+            ),
+        )
+
+        /** Публичные списки прокси, из которых приложение само подбирает рабочий. */
+        val SOURCES = listOf(
+            ProxySource("http.txt · TheSpeedX", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", ProxyScheme.HTTP, 400),
+            ProxySource("socks5.txt · TheSpeedX", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt", ProxyScheme.SOCKS5, 400),
+            ProxySource("proxifly HTTP", "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt", ProxyScheme.HTTP, 300),
+            ProxySource("proxifly SOCKS5", "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt", ProxyScheme.SOCKS5, 300),
+        )
+
+        /** Что именно проверяем при проверке прокси: сам сайт Arena AI. */
+        const val TEST_URL = "https://arena.ai/"
+    }
+}
+
+/** Источник списка открытых прокси. */
+data class ProxySource(
+    val title: String,
+    val url: String,
+    val scheme: ProxyScheme,
+    /** Сколько адресов из списка проверять: перебор всех — это минуты ожидания. */
+    val limit: Int,
+)
+
+
 
 fun defaultProviders(): Map<ProviderType, ProviderConfig> = mapOf(
     ProviderType.ARENA to ProviderConfig(

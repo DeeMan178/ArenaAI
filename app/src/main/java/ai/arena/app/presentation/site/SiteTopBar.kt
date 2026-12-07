@@ -9,14 +9,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,10 +48,16 @@ import ai.arena.app.presentation.theme.TextSecondary
 internal fun SiteTopBar(
     title: String,
     drawerOpen: Boolean,
+    recentChats: List<SiteChat>,
+    quickSwitcher: Boolean,
     onMenu: () -> Unit,
     onNewChat: () -> Unit,
     onAppMenu: () -> Unit,
+    onOpenRecentChat: (SiteChat) -> Unit,
+    onOpenHistory: () -> Unit,
 ) {
+    var switcherOpen by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -56,16 +73,50 @@ internal fun SiteTopBar(
         ) {
             SiteMenuGlyph()
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 8.dp),
-        )
+        Box(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .clickable(
+                        enabled = quickSwitcher && recentChats.isNotEmpty() && title.isNotBlank(),
+                        onClickLabel = "Последние чаты",
+                    ) { switcherOpen = true }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (quickSwitcher && recentChats.isNotEmpty() && title.isNotBlank()) {
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = "Последние чаты",
+                        tint = TextSecondary,
+                        modifier = Modifier
+                            .padding(start = 2.dp)
+                            .size(18.dp),
+                    )
+                }
+            }
+            RecentChatsMenu(
+                expanded = switcherOpen,
+                onDismiss = { switcherOpen = false },
+                chats = recentChats,
+                onOpen = { chat ->
+                    switcherOpen = false
+                    onOpenRecentChat(chat)
+                },
+                onOpenHistory = {
+                    switcherOpen = false
+                    onOpenHistory()
+                },
+            )
+        }
         SiteBarButton(label = "Новый чат", onClick = onNewChat) {
             PlusGlyph(color = TextPrimary)
         }
@@ -158,4 +209,55 @@ private fun Dot(color: Color) {
             .size(3.5.dp)
             .background(color, RoundedCornerShape(50)),
     )
+}
+
+/** Быстрое переключение: последние чаты приложения одним касанием названия в шапке. */
+@Composable
+private fun RecentChatsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    chats: List<SiteChat>,
+    onOpen: (SiteChat) -> Unit,
+    onOpenHistory: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceDark,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.widthIn(max = 320.dp),
+    ) {
+        Text(
+            text = "Последние чаты",
+            style = MaterialTheme.typography.labelMedium,
+            color = TextSecondary,
+            modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 4.dp),
+        )
+        chats.forEach { chat ->
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = chat.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                onClick = { onOpen(chat) },
+            )
+        }
+        HorizontalDivider(color = ai.arena.app.presentation.theme.DividerDark)
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = "Вся история и переименование",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ai.arena.app.presentation.theme.AccentBlue,
+                )
+            },
+            onClick = onOpenHistory,
+            modifier = Modifier.height(40.dp),
+        )
+    }
 }

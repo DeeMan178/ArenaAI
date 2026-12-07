@@ -390,4 +390,212 @@
   window.addEventListener('pointermove', onPointerMove, options);
   window.addEventListener('pointerup', onPointerUp, options);
   window.addEventListener('pointercancel', onPointerCancel, options);
+
+  // ---------- Автоскролл к началу готового ответа ----------
+  //
+  // Пока модель генерирует ответ, сайт сам держит экран у конца текста. Как только ответ
+  // готов, приложение перематывает экран к началу этого ответа — не нужно скроллить вручную.
+  // Признак генерации не документирован: кнопка «Остановить» появляется на время потока
+  // и исчезает, когда ответ закончен. Её появление и исчезновение — сигнал.
+
+  var STOP_TEXT = /^(stop|stop generation|остановить|остановить генерацию|стоп)$/i;
+  var MESSAGE_SELECTOR = '[data-evaluation-user-message], [data-message-author-role], [data-testid*="message"], .prose';
+
+  function stopButton() {
+    var buttons = document.querySelectorAll('#chat-area button, main button');
+    for (var i = 0; i < buttons.length; i++) {
+      var text = (buttons[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text || text.length > 40) continue;
+      if (STOP_TEXT.test(text)) return buttons[i];
+      var label = buttons[i].getAttribute('aria-label') || '';
+      if (label && STOP_TEXT.test(label.trim())) return buttons[i];
+    }
+    return null;
+  }
+
+  /** Прячем липкую кнопку «вниз», пока экран едет к началу ответа. */
+  function setAutoScrolling(on) {
+    try {
+      var buttons = document.querySelectorAll('#chat-area button, main button');
+      for (var i = 0; i < buttons.length; i++) {
+        var label = (buttons[i].getAttribute('aria-label') || '').toLowerCase();
+        if (label.indexOf('scroll to bottom') >= 0 || label.indexOf('прокрутить вниз') >= 0) {
+          buttons[i].style.visibility = on ? 'hidden' : '';
+        }
+      }
+    } catch (error) {
+      /* оформление сайта важнее */
+    }
+  }
+
+  /** Сообщения страницы в порядке появления (сверху вниз). */
+  function messageNodes() {
+    var nodes = document.querySelectorAll(MESSAGE_SELECTOR);
+    var result = [];
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].closest('form, nav, aside')) continue;
+      result.push(nodes[i]);
+    }
+    return result;
+  }
+
+  function lastMessage() {
+    var nodes = messageNodes();
+    return nodes.length ? nodes[nodes.length - 1] : null;
+  }
+
+  /** Прокрутка всех контейнеров так, чтобы верх сообщения оказался у верхнего края экрана. */
+  function scrollToMessageTop(node) {
+    if (!node) return false;
+    var rect = node.getBoundingClientRect();
+    var delta = rect.top - 8;
+    var containers = [];
+    for (var el = node.parentElement; el; el = el.parentElement) {
+      var style = getComputedStyle(el);
+      if (el.scrollHeight > el.clientHeight &&
+          (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay')) {
+        containers.push(el);
+      }
+    }
+    containers.push(document.scrollingElement || document.documentElement);
+    var moved = false;
+    for (var i = 0; i < containers.length; i++) {
+      var box = containers[i];
+      var before = box.scrollTop;
+      box.scrollTop = before + delta;
+      if (Math.abs(box.scrollTop - before) > 1) moved = true;
+    }
+    return moved;
+  }
+
+  var GEN = { active: false, startedAt: 0, finishedAt: 0, timer: null };
+
+  function generationFinished() {
+    GEN.active = false;
+    GEN.finishedAt = Date.now();
+    if (GEN.timer) clearTimeout(GEN.timer);
+    // Автоскролл можно выключить в настройках приложения.
+    if (window.__arenaAutoScroll === false) return;
+    // Даём сайту дописать разметку и перемонтировать последнее сообщение.
+    GEN.timer = setTimeout(function () {
+      GEN.timer = null;
+      setAutoScrolling(true);
+      var moved = scrollToMessageTop(lastMessage());
+      setTimeout(function () { setAutoScrolling(false); }, moved ? 700 : 0);
+    }, 450);
+  }
+
+  function watchGeneration() {
+    var stop = !!stopButton();
+    if (stop && !GEN.active) {
+      GEN.active = true;
+      GEN.startedAt = Date.now();
+      if (GEN.finishedAt && Date.now() - GEN.finishedAt < 2500) GEN.finishedAt = 0;
+    } else if (!stop && GEN.active) {
+      // Кнопка исчезла — ответ готов. Совсем быстрые ответы (< 400 мс) сайт мог не показать.
+      generationFinished();
+    }
+  }
+
+  // ---------- Название открытого чата ----------
+  //
+  // Сайт отдаёт название текущего чата в заголовке документа. Скин читает его и передаёт
+  // приложению, поэтому шапка показывает актуальное имя без перезагрузки страницы.
+
+  var titleKnown = '';
+
+  function readTitle() {
+    var raw = (document.title || '').replace(new RegExp('\\s*[|·—–-]\\s*Arena.*$', 'i'), '').trim();
+    if (!raw) {
+      var heading = document.querySelector('#chat-area h1, main h1, [data-chat-title]');
+      raw = heading ? (heading.textContent || '').trim() : '';
+    }
+    if (raw && raw !== titleKnown) {
+      titleKnown = raw;
+      report('title', raw.slice(0, 120));
+    }
+  }
+
+  if (typeof MutationObserver === 'function') {
+    try {
+      // Как только панель истории появится в DOM, приложение сразу узнает названия чатов.
+      new MutationObserver(function () {
+        readTitle();
+        maybeReportChats();
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    } catch (error) {
+      /* без наблюдателя название обновится при следующей загрузке */
+    }
+  }
+
+  /** Список чатов из боковой панели — для быстрого переключения в шапке. */
+  var chatsKnown = '';
+  function maybeReportChats() {
+    if (!window.__arenaChats) return;
+    var raw = window.__arenaChats();
+    if (!raw || raw === chatsKnown) return;
+    try {
+      var data = JSON.parse(raw);
+      if (!data.chats || data.chats.length < 2) return;
+    } catch (error) {
+      return;
+    }
+    chatsKnown = raw;
+    report('chats', raw.slice(0, 3000));
+  }
+  safely(readTitle);
+
+  /** Ручной запуск: кнопка «К началу ответа» в меню приложения. */
+  window.__arenaScrollToAnswer = function () {
+    return scrollToMessageTop(lastMessage());
+  };
+
+  /**
+   * Название и список чатов из боковой панели сайта. Приложение использует их для шапки
+   * и быстрого переключения. Возвращает JSON-строку: {title, chats: [{title, href}]}.
+   */
+  window.__arenaChats = function () {
+    try {
+      var title = titleKnown || '';
+      var chats = [];
+      var seen = {};
+      var links = document.querySelectorAll('[data-sidebar="sidebar"] a[href], aside a[href]');
+      for (var i = 0; i < links.length && chats.length < 30; i++) {
+        var href = links[i].getAttribute('href') || '';
+        var text = (links[i].textContent || '').replace(/\s+/g, ' ').trim();
+        if (!href || !text || text.length > 120) continue;
+        if (href.indexOf('/chat') < 0 && href.indexOf('/c/') < 0 && href.indexOf('/u/') < 0) continue;
+        if (seen[href]) continue;
+        seen[href] = true;
+        chats.push({ title: text, href: href });
+      }
+      return JSON.stringify({ title: title, chats: chats });
+    } catch (error) {
+      return '';
+    }
+  };
+
+  /** Начать заново: после перехода между чатами. */
+  window.__arenaResetAutoScroll = function () {
+    GEN.active = false;
+    GEN.startedAt = 0;
+    GEN.finishedAt = 0;
+    if (GEN.timer) clearTimeout(GEN.timer);
+    GEN.timer = null;
+  };
+
+  function observeGeneration() {
+    var root = document.documentElement;
+    if (!root) return;
+    try {
+      new MutationObserver(watchGeneration).observe(root, { childList: true, subtree: true, characterData: true });
+    } catch (error) {
+      /* без наблюдателя автоскролл просто не сработает */
+    }
+  }
+
+  // Две проверки в секунду: поток текста не должен дёргать сторож на каждый токен.
+  setInterval(watchGeneration, 500);
+  safely(observeGeneration);
+  window.__arenaAutoScrollReady = true;
 })();
