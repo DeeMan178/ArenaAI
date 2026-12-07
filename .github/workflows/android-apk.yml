@@ -75,6 +75,27 @@ jobs:
             exit "$status"
           fi
 
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon --stacktrace testDebugUnitTest > tests.log 2>&1
+          status=$?
+          echo "--- last lines of the test log ---"
+          tail -40 tests.log
+          if ((status != 0)); then
+            {
+              echo "### Unit tests failed (exit $status)"
+              echo '```'
+              grep -E "^e: |FAILED|tests completed|What went wrong" tests.log | head -60
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            { grep -E "^e: |FAILED" tests.log || true; } | head -20 | while IFS= read -r line; do
+              printf '::error title=Test error::%s\n' "${line//\%/%25}"
+            done
+            exit "$status"
+          fi
+
       - name: Prepare downloadable APK
         shell: bash
         run: |
