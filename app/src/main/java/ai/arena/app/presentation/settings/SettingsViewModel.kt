@@ -135,8 +135,6 @@ class SettingsViewModel(
             _ui.update { it.copy(notice = "История чатов очищена") }
         }
     }
-        }
-    }
 
     fun consumeNotice() = _ui.update { it.copy(notice = null) }
 
