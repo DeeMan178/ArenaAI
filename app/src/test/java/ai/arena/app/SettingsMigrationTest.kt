@@ -52,8 +52,10 @@ class SettingsMigrationTest {
 
     @Test
     fun `unknown future fields do not break`() {
+        // Удалённые профильные поля из старых версий и незнакомые поля новых версий не мешают.
         val future = """{"userName":"Аня","newFieldFromNewerVersion":{"x":1},"proxy":{"enabled":false}}"""
         val settings = json.decodeFromString<AppSettings>(future)
-        assertEquals("Аня", settings.userName)
+        assertFalse(settings.proxy.enabled)
+        assertEquals(AppSettings().historyLimit, settings.historyLimit)
     }
 }

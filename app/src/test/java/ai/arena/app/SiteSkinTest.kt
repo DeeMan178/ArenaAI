@@ -88,13 +88,11 @@ class SiteSkinTest {
     }
 
     @Test
-    fun `styles hide only duplicate site chrome`() {
+    fun `styles hide only secondary prompt descriptions`() {
         val css = styles.readText()
-        // Скрываются описания у подсказок на главной, вторая кнопка меню сайта и кнопки входа
-        // в шапке (два правила-дубля); чат, поле ввода и выбор модели остаются.
-        assertEquals(4, css.split("display: none").size - 1)
+        assertEquals(1, css.split("display: none").size - 1)
         assertTrue(css.contains("span.text-text-tertiary"))
-        assertTrue(css.contains("button[data-perf-target=\"sidebar_toggle\"]"))
+        assertFalse(css.contains("div.grid.min-h-14 {"))
         assertFalse(css.contains("form.relative.w-full {\n  display: none"))
     }
 

@@ -417,7 +417,6 @@ fun ChatScreen(
                 models = ui.models,
                 modelsLoading = ui.modelsLoading,
                 isTemporary = ui.isTemporary,
-                userName = ui.userName,
                 onMenuClick = onMenuClick,
                 onModelSelect = onModelSelect,
                 onRefreshModels = onRefreshModels,
@@ -469,7 +468,7 @@ fun ChatScreen(
                     enter = fadeIn(),
                     exit = fadeOut(),
                 ) {
-                    GreetingState(userName = ui.userName, modifier = Modifier.fillMaxSize())
+                    GreetingState(modifier = Modifier.fillMaxSize())
                 }
 
                 androidx.compose.animation.AnimatedVisibility(
@@ -686,7 +685,7 @@ private fun ApiKeyBanner(
 
 /** Пустое состояние: логотип ИИ и приветствие в три строки. */
 @Composable
-private fun GreetingState(userName: String, modifier: Modifier = Modifier) {
+private fun GreetingState(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -697,7 +696,7 @@ private fun GreetingState(userName: String, modifier: Modifier = Modifier) {
         val style = MaterialTheme.typography.displaySmall.copy(
             brush = Brush.linearGradient(listOf(AccentBlue, AccentViolet)),
         )
-        Text(text = "Привет, $userName!", style = style, textAlign = TextAlign.Center)
+        Text(text = "Привет!", style = style, textAlign = TextAlign.Center)
         Text(text = "Что вас", style = style, textAlign = TextAlign.Center)
         Text(text = "интересует?", style = style, textAlign = TextAlign.Center)
     }

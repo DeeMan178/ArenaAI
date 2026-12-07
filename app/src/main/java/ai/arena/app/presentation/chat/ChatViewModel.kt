@@ -57,7 +57,6 @@ data class ChatUiState(
     val notebook: Notebook? = null,
     val attachments: List<Attachment> = emptyList(),
     val attaching: Boolean = false,
-    val userName: String = "Дмитрий",
     val modelId: String = "",
     val modelLabel: String = "",
     val models: List<ModelInfo> = emptyList(),
@@ -118,7 +117,6 @@ class ChatViewModel(
                     settingsRepository.apiKey(settings.activeProvider).isBlank()
                 _ui.update {
                     it.copy(
-                        userName = settings.userName,
                         modelId = config.model,
                         modelLabel = prettifyModelName(config.model),
                         models = models,

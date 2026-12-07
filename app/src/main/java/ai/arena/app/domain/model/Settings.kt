@@ -52,8 +52,6 @@ data class AppSettings(
     val maxTokens: Int = 4096,
     val streaming: Boolean = true,
     val historyLimit: Int = 40,
-    val userName: String = "Дмитрий",
-    val planBadge: String = "PRO",
     val sendWithEnter: Boolean = true,
     val speakResponses: Boolean = false,
     /** Переводить интерфейс сайта Arena AI на русский внутри приложения. */

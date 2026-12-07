@@ -15,6 +15,7 @@ plugins {
  * Android не даст обновить ранее установленную лабораторную сборку.
  */
 val labKeystore = rootProject.file("app/arena-debug.p12")
+val appVersionCode = providers.gradleProperty("appVersionCode").orElse("6").get().toInt()
 
 android {
     namespace = "ai.arena.app"
@@ -24,7 +25,7 @@ android {
         applicationId = "ai.arena.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
+        versionCode = appVersionCode
         versionName = "1.4.0"
 
         vectorDrawables {

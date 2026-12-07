@@ -1,9 +1,6 @@
 package ai.arena.app.presentation.site
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,21 +12,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Leaderboard
-import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VerticalAlignTop
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -48,18 +36,11 @@ import ai.arena.app.presentation.theme.SurfaceDark
 import ai.arena.app.presentation.theme.TextPrimary
 import ai.arena.app.presentation.theme.TextSecondary
 
-/**
- * Меню Arena AI — бывший боковой список приложения, теперь компактное выпадающее меню
- * в правой части верхней панели. Основное меню экрана (слева) — меню самого сайта.
- */
+/** Выпадающее меню приложения: настройки, API-разделы и диагностика. */
 @Composable
 internal fun AppMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
-    onReload: () -> Unit,
-    onOpenInBrowser: () -> Unit,
-    onNewChat: () -> Unit,
-    onSiteSection: (String) -> Unit,
     showApiSections: Boolean,
     onSettings: () -> Unit,
     onLibrary: () -> Unit,
@@ -76,20 +57,6 @@ internal fun AppMenu(
             containerColor = SurfaceDark,
             shape = RoundedCornerShape(20.dp),
         ) {
-            MenuHeader("Arena AI")
-            MenuItem(Icons.Outlined.Edit, "Новый чат", onNewChat)
-            MenuItem(Icons.Outlined.Refresh, "Обновить страницу", onReload)
-            MenuItem(Icons.Outlined.VerticalAlignTop, "К началу ответа", onScrollToAnswer)
-            MenuItem(Icons.Outlined.OpenInBrowser, "Открыть в браузере", onOpenInBrowser)
-            MenuDivider()
-            MenuHeader("Разделы сайта")
-            MenuItem(Icons.Outlined.AutoAwesome, "Агент", { onSiteSection(SiteRoutes.AGENT) })
-            MenuItem(Icons.Outlined.Image, "Картинки", { onSiteSection(SiteRoutes.IMAGE) })
-            MenuItem(Icons.Outlined.Videocam, "Видео", { onSiteSection(SiteRoutes.VIDEO) })
-            MenuItem(Icons.Outlined.Code, "Создать сайт", { onSiteSection(SiteRoutes.CODE) })
-            MenuItem(Icons.Outlined.Search, "Поиск", { onSiteSection(SiteRoutes.SEARCH) })
-            MenuItem(Icons.Outlined.Leaderboard, "Рейтинг моделей", { onSiteSection(SiteRoutes.LEADERBOARD) })
-            MenuDivider()
             MenuHeader("Приложение")
             if (showApiSections) {
                 MenuItem(Icons.Outlined.AddCircleOutline, "Новый блокнот", onNotebooks)
@@ -101,6 +68,8 @@ internal fun AppMenu(
                 MenuItem(Icons.Outlined.Tune, "Настройки", onSettings)
                 MenuDivider()
             }
+            // После длинного ответа экран остаётся внизу: этот пункт возвращает к его началу.
+            MenuItem(Icons.Outlined.VerticalAlignTop, "К началу ответа", onScrollToAnswer)
             MenuItem(Icons.Outlined.BugReport, "Проверка сайта", onDiagnostics)
             MenuItem(Icons.AutoMirrored.Outlined.Logout, "Выйти из аккаунта", onLogout, tint = AccentBlue)
         }

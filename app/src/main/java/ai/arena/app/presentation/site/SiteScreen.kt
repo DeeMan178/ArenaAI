@@ -111,6 +111,7 @@ fun SiteRoute(
     val diagnostics by siteViewModel.diagnostics.collectAsStateWithLifecycle()
     val drawerUi by drawerViewModel.ui.collectAsStateWithLifecycle()
     val notebooks by notebooksViewModel.notebooks.collectAsStateWithLifecycle()
+    val canRenameActiveChat = isArenaChatPage(ui.url) && ui.chatTitle.isNotBlank()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -265,6 +266,8 @@ fun SiteRoute(
             ) {
                 SiteTopBar(
                     title = ui.chatTitle.ifBlank { "Arena AI" },
+                    titleClickable = canRenameActiveChat,
+                    workspaceAvailable = ui.workspaceAvailable || isArenaAgentPage(ui.url),
                     recentChats = ui.siteChats.take(5),
                     quickSwitcher = quickChatSwitcher,
                     onOpenRecentChat = { chat -> siteViewModel.openSiteChat(chat) },
@@ -272,30 +275,17 @@ fun SiteRoute(
                     drawerOpen = drawerState.isOpen,
                     // Основная кнопка меню — меню сайта; меню приложения — справа, в той же строке.
                     onMenu = { siteViewModel.openSiteMenu { scope.launch { drawerState.open() } } },
+                    onTitleClick = siteViewModel::openChatRename,
+                    onOpenWorkspace = siteViewModel::openWorkspace,
+                    onRefresh = siteViewModel::reload,
                     onNewChat = siteViewModel::newChat,
                     onAppMenu = { appMenuExpanded = true },
                 )
 
-                // Меню Arena AI: в той же строке, справа. Здесь же настройки, API-чаты и прочее.
+                // Меню приложения: функции клиента и разделы, работающие через API-ключ.
                 AppMenu(
                     expanded = appMenuExpanded,
                     onDismiss = { appMenuExpanded = false },
-                    onReload = {
-                        appMenuExpanded = false
-                        siteViewModel.reload()
-                    },
-                    onOpenInBrowser = {
-                        appMenuExpanded = false
-                        openUrl(context, ui.url)
-                    },
-                    onNewChat = {
-                        appMenuExpanded = false
-                        siteViewModel.newChat()
-                    },
-                    onSiteSection = { url ->
-                        appMenuExpanded = false
-                        siteViewModel.open(url)
-                    },
                     showApiSections = showApiSections,
                     onSettings = {
                         appMenuExpanded = false
@@ -637,6 +627,16 @@ private fun PopupOverlay(view: WebView, onClose: () -> Unit) {
                 .imePadding(),
         )
     }
+}
+
+private fun isArenaChatPage(url: String): Boolean {
+    val path = SiteRoutes.pathOf(url)
+    return path == "/chat" || path.startsWith("/chat/") || isArenaAgentPage(url)
+}
+
+private fun isArenaAgentPage(url: String): Boolean {
+    val path = SiteRoutes.pathOf(url)
+    return path == "/agent" || path.startsWith("/agent/")
 }
 
 @Composable
