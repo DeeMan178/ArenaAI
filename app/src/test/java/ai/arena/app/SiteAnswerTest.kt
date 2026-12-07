@@ -4,6 +4,7 @@ import ai.arena.app.presentation.site.SiteChat
 import ai.arena.app.presentation.site.SiteInfoParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -58,10 +59,11 @@ class SiteAnswerTest {
 
     @Test
     fun `only arena links are opened`() {
-        assertTrue(SiteInfoParser.absoluteUrl("/c/123") == "https://arena.ai/c/123")
-        assertTrue(SiteInfoParser.absoluteUrl("https://arena.ai/c/9") == "https://arena.ai/c/9")
-        assertFalse(SiteInfoParser.absoluteUrl("/c/1").contains("//c"))
-        assertEquals(null, SiteInfoParser.absoluteUrl("https://evil.example/c/1"))
-        assertEquals(null, SiteInfoParser.absoluteUrl("javascript:alert(1)"))
+        assertEquals("https://arena.ai/c/123", SiteInfoParser.absoluteUrl("/c/123"))
+        assertEquals("https://arena.ai/c/9", SiteInfoParser.absoluteUrl("https://arena.ai/c/9"))
+        assertNull(SiteInfoParser.absoluteUrl("https://evil.example/c/1"))
+        assertNull(SiteInfoParser.absoluteUrl("javascript:alert(1)"))
+        // Ссылка «//evil» — не путь сайта, а чужой хост: её не открываем.
+        assertNull(SiteInfoParser.absoluteUrl("//evil.example/c/1"))
     }
 }
