@@ -254,6 +254,26 @@
     deleteChat: deleteChat
   };
 
+  /** Чат, в котором сейчас пользователь: путь страницы сравниваем со списком панели. */
+  function chatFromList() {
+    if (!window.__arenaChats) return '';
+    var raw = window.__arenaChats();
+    if (!raw) return '';
+    try {
+      var data = JSON.parse(raw);
+      var list = data && data.chats;
+      if (!list || !list.length) return '';
+      var here = (location.pathname || '').replace(/\/+$/, '');
+      for (var i = 0; i < list.length; i++) {
+        var path = String(list[i].href || '').replace(/^https?:\/\/[^/]+/, '').replace(/\/+$/, '');
+        if (path && path === here) return normalize(list[i].title);
+      }
+    } catch (error) {
+      return '';
+    }
+    return '';
+  }
+
   /**
    * Название открытого чата прямо сейчас — без ожидания наблюдателя.
    * Приложение спрашивает его при каждом переходе между чатами.
@@ -261,6 +281,10 @@
   function currentTitle() {
     var fromHeader = titleFromHeader();
     if (fromHeader) return fromHeader;
+    // Шапку сайт может перерисовать — тогда название берём из списка чатов боковой панели
+    // (совпавший путь) и лишь затем из заголовка страницы.
+    var fromList = chatFromList();
+    if (fromList) return fromList;
     var fromPage = titleFromPage();
     if (fromPage) return fromPage;
     return normalize(document.title);

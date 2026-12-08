@@ -892,6 +892,43 @@
     }
   }
 
+  /**
+   * Чат, в котором сейчас находится пользователь: путь страницы сравниваем со списком
+   * панели. Нужен, когда название в шапке не удаётся прочитать (сайт перерисовал разметку).
+   */
+  function chatFromList() {
+    if (!window.__arenaChats) return '';
+    var raw = window.__arenaChats();
+    if (!raw) return '';
+    try {
+      var data = JSON.parse(raw);
+      var list = data && data.chats;
+      if (!list || !list.length) return '';
+      var here = (location.pathname || '').replace(/\/+$/, '');
+      for (var i = 0; i < list.length; i++) {
+        var path = String(list[i].href || '').replace(/^https?:\/\/[^/]+/, '').replace(/\/+$/, '');
+        if (path && path === here) return String(list[i].title || '').trim();
+      }
+    } catch (error) {
+      return '';
+    }
+    return '';
+  }
+
+  /** Название чата по запросу приложения: шапка → список панели → заголовок страницы. */
+  window.__arenaChatTitleNow = function () {
+    try {
+      var fromList = chatFromList();
+      if (fromList) return fromList;
+      return String(document.title || '')
+        .replace(/\s*[|·—–-]\s*Arena.*$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    } catch (error) {
+      return '';
+    }
+  };
+
   /** Список чатов из боковой панели — для быстрого переключения в шапке. */
   var chatsKnown = '';
   function maybeReportChats() {

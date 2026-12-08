@@ -28,7 +28,6 @@ class SiteSelectorsTest {
      * Храним их, чтобы вёрстку сайта можно было описать один раз, а не по кусочку.
      */
     private val RESERVED = setOf(
-        "version",
         // Этап B: действия с чатом через меню строки в боковой панели.
         "renameItem",
         "archiveItem",
@@ -142,7 +141,7 @@ class SiteSelectorsTest {
         val asked = mutableSetOf<String>()
 
         // Обращения из JS: selCss('key'…), selLabels('key'…), selFind('key'…), selQuery(scope, 'key'…)
-        val helper = Regex("""(?:selCss|selLabels|selFind|selQuery|selClosest)\(\s*(?:[\w.]+\s*,\s*)?"([A-Za-z]+)"""")
+        val helper = Regex("""(?:selCss|selLabels|selFind|selQuery|selClosest)\(\s*(?:[\w.]+\s*,\s*)?['"]([A-Za-z]+)['"]""")
         // Обращения из Kotlin: ArenaSelectors.find('key')
         val bridge = Regex("""\bfind\('([A-Za-z]+)'\)""")
 
@@ -171,8 +170,13 @@ class SiteSelectorsTest {
         assertTrue(viewModel.contains("SELECTORS_JS"))
         assertTrue(viewModel.contains("describeSelectors"))
         assertTrue(selectors.readText().contains("window.__arenaSelectorsReport"))
-        // Шапка умеет отдавать название чата сразу, без ожидания наблюдателя.
-        assertTrue(File(dir, "arena_chat_title.js").readText().contains("window.__arenaChatTitleNow"))
+        // Название чата можно получить сразу, без ожидания наблюдателя: шапка → список панели
+        // → заголовок страницы. Метод есть и в скине, и в скрипте шапки (кто загрузится первым).
+        listOf("arena_chat_title.js", "arena_gemini_skin.js").forEach { name ->
+            val source = File(dir, name).readText()
+            assertTrue("В $name нет __arenaChatTitleNow", source.contains("window.__arenaChatTitleNow"))
+            assertTrue("В $name нет запасного пути через список чатов", source.contains("chatFromList"))
+        }
     }
 
     @Test
