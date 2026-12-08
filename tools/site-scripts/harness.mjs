@@ -56,7 +56,13 @@ check('compose arrows', ['ScrollNavButtons(', 'NavArrow(', 'KeyboardArrowDown',
 check('scroll state bridge', ['window.__arenaScrollState', 'SCROLL_STATE_JS', 'fun setScrollState(',
   'fun startScrollWatcher()', 'canScrollDown'].every((s) => has(skin, s) || has(viewModel, s)));
 check('actions: script shape', ['window.__arenaSiteActions', 'function openRename()', 'function openDelete()',
-  'function markSecondary()', 'window.__arenaNativeChatHeaderActions'].every((s) => has(actions, s)));
+  'function openChatActions()', 'window.__arenaNativeChatHeaderActions'].every((s) => has(actions, s)));
+// Панель сайта не трогаем вовсе: ни «Ещё», ни скрытия пунктов, ни перехвата кликов.
+check('actions: sidebar untouched', ['markSecondary', 'arena-secondary', 'arena-more',
+  'data-arena-secondary', 'secondaryOpen', 'MutationObserver'].every((s) => !has(actions, s)));
+// Слушатели кликов не ставятся: иначе страдают кнопки «⋯» и меню сайта.
+check('actions: no global click capture',
+  (actions.match(/addEventListener\('click'/g) || []).length === 0);
 // В панель сайта скрипт не вмешивается: ни своей «Ещё», ни секций, ни кнопок в строках.
 check('actions: no own sidebar controls', ['arena-more-toggle', 'arena-pinned-block', 'arena-row-menu',
   'renderPinned', '__arenaSetPinned', 'togglePin'].every((s) => !has(actions, s)));
@@ -301,37 +307,20 @@ if (!jsdom) {
     win.__arenaSetBehavior(true, true);
   }
 
-  // ---------- Скрипт действий: сворачивание «Ещё», без правок панели ----------
+  // ---------- Скрипт действий: панель сайта не меняется ----------
   {
+    const before = doc.querySelector('[data-sidebar="sidebar"]').innerHTML;
     win.eval(actions);
     await new Promise((r) => setTimeout(r, 300));
-    const sidebar = doc.querySelector('[data-sidebar="sidebar"]');
-
-    // Вторичные пункты помечены и скрыты, пока «Ещё» не нажато.
-    const secondary = doc.querySelectorAll('[data-arena-secondary="1"]');
-    check('dom: secondary rows marked', secondary.length >= 3, String(secondary.length));
-    check('dom: secondary rows hidden', [...secondary].every((el) => el.style.display === 'none'));
-
-    // Своей «Ещё» нет: используется штатная кнопка сайта.
-    check('dom: no duplicate more button', doc.querySelectorAll('.arena-more-toggle').length === 0);
-    const siteMore = doc.querySelector('[data-arena-more="1"]');
-    check('dom: site more wired', !!siteMore);
-    if (siteMore) {
-      siteMore.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 80));
-      check('dom: more expands in place', [...secondary].every((el) => el.style.display !== 'none'));
-      siteMore.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 80));
-      check('dom: more collapses again', [...secondary].every((el) => el.style.display === 'none'));
-    }
-
-    // Ничего своего в панели и в строках чатов не появилось.
-    check('dom: no pinned section', !doc.querySelector('.arena-pinned-block'));
-    check('dom: no row menu buttons', doc.querySelectorAll('.arena-row-menu').length === 0);
-    check('dom: sidebar rows untouched',
-      doc.querySelectorAll('[data-sidebar="sidebar"] a').length === 5,
-      String(doc.querySelectorAll('[data-sidebar="sidebar"] a').length));
-
+    const after = doc.querySelector('[data-sidebar="sidebar"]').innerHTML;
+    check('dom: sidebar markup untouched', before === after);
+    check('dom: no hidden sidebar items', doc.querySelectorAll('[data-arena-secondary]').length === 0);
+    check('dom: no added sidebar buttons',
+      doc.querySelectorAll('.arena-more-toggle, .arena-row-menu, .arena-pinned-block').length === 0);
+    // Вторичные пункты видны: сайт показывает их сам, как до наших правок.
+    const links = [...doc.querySelectorAll('[data-sidebar="sidebar"] a')];
+    check('dom: all sidebar links visible', links.every((el) => !el.style.display),
+      links.map((el) => el.style.display).join(','));
     // Действия шапки остались: переименование, удаление, рабочая область.
     const api = win.__arenaNativeChatHeaderActions;
     check('dom: actions api', !!api && typeof api.openRename === 'function' &&

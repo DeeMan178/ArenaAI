@@ -268,91 +268,13 @@
     }
   }
 
-  // ---------- Панель: «Ещё» ----------
+  // ---------- Панель сайта ----------
   //
-  // Свою кнопку не создаём: на сайте «Ещё» уже есть, а вторая такая же путает.
-  // Нажатие сайтовой «Ещё» раскрывает «Рейтинг», «Inbox» и «Поиск» на месте.
+  // В панель не вмешиваемся: ни кнопок, ни скрытых пунктов, ни перехвата кликов.
+  // Раньше здесь было сворачивание «Рейтинг / Inbox / Поиск» под «Ещё», и селектор
+  // «Ещё» задевал кнопки «⋯» у строк чатов: клики блокировались, меню с «Удалить»
+  // не открывалось. Панель сайта должна работать ровно так, как задумано сайтом.
 
-  var secondaryOpen = false;
-
-  function applySecondary() {
-    var sidebar = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
-    if (!sidebar) return;
-    var rows = document.querySelectorAll('[data-arena-secondary="1"]');
-    for (var i = 0; i < rows.length; i++) {
-      if (!sidebar.contains(rows[i])) continue;
-      rows[i].style.display = secondaryOpen ? '' : 'none';
-    }
-  }
-
-  function markSecondary() {
-    var sidebar = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
-    if (!sidebar) return;
-    var count = 0;
-    ['sidebarRating', 'sidebarInbox', 'sidebarSearch'].forEach(function (key) {
-      findAll(key, []).forEach(function (node) {
-        if (!sidebar.contains(node)) return;
-        var row = node.closest('a, button, li') || node;
-        if (!row || row.getAttribute('data-arena-secondary') === '1') return;
-        row.setAttribute('data-arena-secondary', '1');
-        count++;
-      });
-    });
-    if (count) applySecondary();
-
-    var more = find('sidebarMore', ['[data-perf-target*="more"]']);
-    if (more && more.getAttribute('data-arena-more') !== '1') {
-      more.setAttribute('data-arena-more', '1');
-      more.addEventListener('click', function (event) {
-        event.preventDefault();
-        event.stopPropagation();
-        secondaryOpen = !secondaryOpen;
-        applySecondary();
-        more.setAttribute('aria-expanded', secondaryOpen ? 'true' : 'false');
-      }, true);
-    }
-  }
-
-  // ---------- Наблюдатель ----------
-
-  function run() {
-    try {
-      markSecondary();
-    } catch (error) {
-      /* сайт важнее наших правок */
-    }
-  }
-
-  var scheduled = false;
-  function schedule() {
-    if (scheduled) return;
-    scheduled = true;
-    var fire = function () {
-      scheduled = false;
-      run();
-    };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fire);
-    else setTimeout(fire, 16);
-  }
-
-  function start() {
-    run();
-    if (typeof MutationObserver === 'function' && document.documentElement) {
-      try {
-        new MutationObserver(schedule).observe(document.documentElement, {
-          childList: true,
-          subtree: true,
-        });
-      } catch (error) {
-        /* без наблюдателя правки применятся при следующем запуске */
-      }
-    }
-    // Панель перерисовывается часто: дешёвая проверка по таймеру как страховка.
-    setInterval(schedule, 1200);
-  }
-
-  if (document.body) start();
-  else document.addEventListener('DOMContentLoaded', start, { once: true });
 
   window.__arenaNativeChatHeaderActions = {
     openRename: openRename,
