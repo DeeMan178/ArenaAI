@@ -404,14 +404,21 @@
    * Сообщения чата. Разметка сайта меняется, поэтому перебираем несколько признаков:
    * сначала точные атрибуты, затем крупные блоки внутри прокручиваемой области чата.
    */
-  var MESSAGE_SELECTORS = [
+  /**
+   * Блоки, на которые делится переписка. Порядок — от точных признаков к запасным:
+   * сайт может отдавать data-testid="message" или data-turn, а может и ничего — тогда
+   * остаётся геометрия. Один и тот же список используют и подъём, и диагностика,
+   * поэтому «turns» в отчёте всегда совпадает с тем, по чему прыгает стрелка.
+   */
+  var TURN_SELECTORS = [
+    '[data-turn]',
+    '[data-message-id]',
     '[data-message-author-role]',
     '[data-evaluation-user-message]',
+    '[data-testid="message"]',
+    '[data-testid*="conversation-turn"]',
     '[data-testid*="message"]',
-    '[data-message-id]',
     'article',
-    '.prose',
-    '[class*="markdown"]',
     '[class*="message"]'
   ];
 
@@ -460,108 +467,6 @@
     return containers;
   }
 
-  /** Сообщения страницы в порядке появления (сверху вниз). */
-  function messageNodes() {
-    for (var s = 0; s < MESSAGE_SELECTORS.length; s++) {
-      var nodes = document.querySelectorAll(MESSAGE_SELECTORS[s]);
-      var result = [];
-      for (var i = 0; i < nodes.length; i++) {
-        var node = nodes[i];
-        if (node.closest('form, nav, aside, header, footer')) continue;
-        // Слишком мелкие блоки — это подписи и иконки, а не сообщения.
-        if (node.getBoundingClientRect().height < 24) continue;
-        result.push(node);
-      }
-      // Оставляем только внешние блоки: вложенные куски того же сообщения не нужны.
-      var outer = [];
-      for (var j = 0; j < result.length; j++) {
-        var nested = false;
-        for (var k = 0; k < result.length; k++) {
-          if (j !== k && result[k] !== result[j] && result[k].contains(result[j])) { nested = true; break; }
-        }
-        if (!nested) outer.push(result[j]);
-      }
-      if (outer.length >= 2) return outer;
-    }
-    return [];
-  }
-
-  /**
-   * Блоки, на которые делится переписка. Приоритет — явные признаки сообщения:
-   * сайт отдаёт их точно (data-testid="message"), а эвристика «многодетный контейнер»
-   * подходит только как запасной путь и легко путает абзацы с сообщениями.
-   */
-  function turnNodes() {
-    var box = chatScroller();
-    if (!box || box === document.scrollingElement || box === document.documentElement) {
-      box = document.body;
-    }
-    if (!box) return [];
-
-    // 1. Явные признаки реплики.
-    var candidates = [
-      '[data-turn]',
-      '[data-message-id]',
-      '[data-message-author-role]',
-      '[data-evaluation-user-message]',
-      'article',
-      '[data-testid="message"]',
-      '[data-testid*="conversation-turn"]'
-    ];
-    for (var c = 0; c < candidates.length; c++) {
-      var list = box.querySelectorAll(candidates[c]);
-      if (list.length < 2) continue;
-      var filtered = [];
-      for (var i = 0; i < list.length; i++) {
-        var node = list[i];
-        if (node.closest('form, nav, aside, header, footer')) continue;
-        if (node.getBoundingClientRect().height < 40) continue;
-        filtered.push(node);
-      }
-      var outer = outerOnly(filtered);
-      // Финальный отсев: подпись под сообщением (модель, время) короче полезного текста.
-      outer = outer.filter(hasRealText);
-      if (outer.length >= 2) return outer;
-    }
-
-    // 2. Запасной путь: лента, собранная из похожих по размеру детей одного контейнера.
-    var best = [];
-    var bestMedian = 0;
-    var all = box.querySelectorAll('div, section');
-    for (var a = 0; a < all.length; a++) {
-      var kids = all[a].children;
-      if (!kids || kids.length < 2 || kids.length > 400) continue;
-      var heights = [];
-      var good = 0;
-      for (var k = 0; k < kids.length; k++) {
-        var rect = kids[k].getBoundingClientRect();
-        var text = (kids[k].innerText || '').replace(/\s+/g, ' ').trim();
-        // Сообщение — заметный блок: высота от 48 px и осмысленный текст.
-        if (rect.height >= 48 && text.length >= 12) {
-          good++;
-          heights.push(rect.height);
-        }
-      }
-      if (good < 2 || good < kids.length * 0.9) continue;
-      heights.sort(function (x, y) { return x - y; });
-      var median = heights[Math.floor(heights.length / 2)];
-      // Сообщения похожи по масштабу; абзацы тоже, но у ленты блоков обычно больше.
-      if (kids.length > best.length && median >= 60) {
-        best = Array.prototype.slice.call(kids, 0, kids.length);
-        bestMedian = median;
-      }
-    }
-    if (best.length) return outerOnly(best.filter(hasRealText));
-    return [];
-  }
-
-  /** В блоке есть настоящий текст, а не только подпись или иконка. */
-  function hasRealText(node) {
-    var text = (node.innerText || '').replace(/\s+/g, ' ').trim();
-    if (text.length >= 40) return true;
-    return text.length >= 8 && node.getBoundingClientRect().height >= 60;
-  }
-
   /** Убираем вложенные узлы: остаются только внешние блоки. */
   function outerOnly(list) {
     var outer = [];
@@ -575,9 +480,142 @@
     return outer;
   }
 
+  /** В блоке есть настоящий текст, а не только подпись или иконка. */
+  function hasRealText(node) {
+    var text = (node.innerText || '').replace(/\s+/g, ' ').trim();
+    if (text.length >= 40) return true;
+    return text.length >= 8 && node.getBoundingClientRect().height >= 60;
+  }
+
+  /** Видимая область переписки: прокручиваемый контейнер или сам документ. */
+  function chatBox() {
+    var box = chatScroller();
+    if (!box || box === document.scrollingElement || box === document.documentElement) {
+      return document.body;
+    }
+    return box;
+  }
+
+  /**
+   * Реплики: один блок = одно сообщение чата.
+   * 1) точные признаки разметки; 2) если их нет — лента из одинаковых крупных детей
+   * одного контейнера (абзацы отсекаются требованием к высоте и похожести блоков).
+   * Результат кэшируется на 400 мс: подъём и диагностика не пересчитывают DOM дважды.
+   */
+  var TURN_CACHE = { at: 0, nodes: [], how: 'none' };
+
+  function turnScan() {
+    var box = chatBox();
+    if (!box) return { nodes: [], how: 'none' };
+
+    for (var c = 0; c < TURN_SELECTORS.length; c++) {
+      var list = box.querySelectorAll(TURN_SELECTORS[c]);
+      if (list.length < 2) continue;
+      var filtered = [];
+      for (var i = 0; i < list.length; i++) {
+        var node = list[i];
+        if (node.closest('form, nav, aside, header, footer')) continue;
+        if (node.getBoundingClientRect().height < 40) continue;
+        filtered.push(node);
+      }
+      var outer = outerOnly(filtered).filter(hasRealText);
+      if (outer.length >= 2) {
+        return { nodes: outer, how: TURN_SELECTORS[c] + ' (' + outer.length + ')' };
+      }
+    }
+
+    // Запасной путь: лента «одинаковых» по масштабу блоков.
+    var best = [];
+    var bestMedian = 0;
+    var all = box.querySelectorAll('div, section');
+    for (var a = 0; a < all.length; a++) {
+      var kids = all[a].children;
+      if (!kids || kids.length < 2 || kids.length > 400) continue;
+      var heights = [];
+      var good = 0;
+      for (var k = 0; k < kids.length; k++) {
+        var rect = kids[k].getBoundingClientRect();
+        var text = (kids[k].innerText || '').replace(/\s+/g, ' ').trim();
+        if (rect.height >= 80 && text.length >= 20) {
+          good++;
+          heights.push(rect.height);
+        }
+      }
+      if (good < 2 || good < kids.length * 0.9) continue;
+      heights.sort(function (x, y) { return x - y; });
+      var median = heights[Math.floor(heights.length / 2)];
+      // Сообщения чата крупные; мелкие абзацы под это требование не проходят.
+      if (median >= 80 && kids.length > best.length) {
+        best = Array.prototype.slice.call(kids, 0, kids.length);
+        bestMedian = median;
+      }
+    }
+    if (best.length) {
+      return { nodes: outerOnly(best.filter(hasRealText)), how: 'fallback (медиана ' + bestMedian + ')' };
+    }
+    return { nodes: [], how: 'none' };
+  }
+
+  function turnNodes() {
+    var now = Date.now();
+    if (now - TURN_CACHE.at < 400 && TURN_CACHE.nodes.length) return TURN_CACHE.nodes;
+    var scan = turnScan();
+    TURN_CACHE = { at: now, nodes: scan.nodes, how: scan.how };
+    return scan.nodes;
+  }
+
+  /** Для «Проверки сайта»: сколько реплик и каким признаком нашли. */
+  function turnReport() {
+    var scan = turnScan();
+    return { turns: scan.nodes.length, selector: scan.how };
+  }
+
   function lastMessage() {
-    var nodes = messageNodes();
+    var nodes = turnNodes();
     return nodes.length ? nodes[nodes.length - 1] : null;
+  }
+
+  // ---------- Плавная прокрутка ----------
+  //
+  // Рывок на пол-экрана читать невозможно, поэтому прокрутка анимируется вручную:
+  // ease-out, ~380 мс. Так же ощущается жест пальцем, но точнее попадает в начало ответа.
+
+  var SCROLL_ANIM = { id: 0 };
+
+  function prefersReducedMotion() {
+    try {
+      return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function supportsSmooth() { return !prefersReducedMotion(); }
+
+  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function animateScroll(box, target) {
+    var from = box.scrollTop;
+    var delta = target - from;
+    if (!supportsSmooth() || Math.abs(delta) < 2) {
+      box.scrollTop = target;
+      return;
+    }
+    var token = ++SCROLL_ANIM.id;
+    var started = 0;
+    var duration = Math.min(520, 180 + Math.abs(delta) * 0.35);
+    function step(now) {
+      if (token !== SCROLL_ANIM.id) return;
+      if (!started) started = now;
+      var t = Math.min(1, (now - started) / duration);
+      box.scrollTop = from + delta * easeOut(t);
+      if (t < 1) {
+        window.requestAnimationFrame(step);
+      } else {
+        box.scrollTop = target;
+      }
+    }
+    window.requestAnimationFrame(step);
   }
 
   /** Прокрутка так, чтобы верх сообщения оказался у верхнего края экрана. */
@@ -592,9 +630,9 @@
         ? 0
         : box.getBoundingClientRect().top;
       var delta = rect.top - boxTop - 8;
-      var before = box.scrollTop;
-      box.scrollTop = before + delta;
-      if (Math.abs(box.scrollTop - before) > 1) moved = true;
+      var from = box.scrollTop;
+      animateScroll(box, from + delta);
+      if (Math.abs(delta) > 1) moved = true;
     }
     return moved;
   }
@@ -732,16 +770,10 @@
    * стека: находит ближайшее сообщение выше верхнего края и поднимает к его началу.
    * Поэтому стрелка не «застревает», даже если пользователь сам прокручивал страницу.
    */
-  var ASCEND = { key: '' };
   var LAST_ASCEND_AT = 0;
 
   function resetAscent() {
-    ASCEND.key = '';
-  }
-
-  function messageKey(node, index) {
-    var text = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
-    return String(index) + '|' + text.slice(0, 120);
+    LAST_ASCEND_AT = 0;
   }
 
   /** Верхняя граница видимой части прокручиваемого контейнера. */
@@ -756,37 +788,36 @@
     if (!nodes.length) return false;
     var limit = visibleTop();
     var now = Date.now();
-    // Несколько нажатий подряд должны идти выше, даже если экран ещё не доехал.
-    var goingUp = now - LAST_ASCEND_AT < 1500;
-    LAST_ASCEND_AT = now;
-
-    // Минимальный шаг: не меньше пятой части экрана. Иначе подъём «по строчке».
     var minStep = Math.max(120, window.innerHeight * 0.2);
 
+    // Несколько нажатий подряд идут выше, даже если анимация ещё не доехала.
+    var fast = now - LAST_ASCEND_AT < 1600;
+    LAST_ASCEND_AT = now;
+
+    // Текущая реплика — та, что начинается выше всех, но ещё видна на экране.
     var current = -1;
     for (var i = 0; i < nodes.length; i++) {
-      if (messageKey(nodes[i], i) === ASCEND.key) { current = i; break; }
+      if (nodes[i].getBoundingClientRect().bottom > limit + 20) { current = i; break; }
     }
 
-    var target = -1;
-    if (goingUp && current >= 0) {
-      var fromTop = nodes[current].getBoundingClientRect().top;
-      for (var k = current - 1; k >= 0; k--) {
-        if (nodes[k].getBoundingClientRect().top < fromTop - minStep) { target = k; break; }
-      }
-      if (target < 0) target = 0;
+    var target;
+    if (fast) {
+      // Быстрое повторное нажатие: строго на одну реплику выше.
+      target = current < 0 ? 0 : current - 1;
     } else {
-      // Ближайший блок, который начинается заметно выше экрана.
-      for (var j = nodes.length - 1; j >= 0; j--) {
-        if (nodes[j].getBoundingClientRect().top < limit - minStep) { target = j; break; }
+      // Обычное нажатие: к началу текущей реплики, если она началась не у самого верха;
+      // иначе — к предыдущей. Так первое нажатие всегда даёт видимый шаг.
+      target = current;
+      if (target >= 0 && nodes[target].getBoundingClientRect().top >= limit - 12) {
+        target -= 1;
       }
-      if (target < 0) target = 0;
     }
-
-    if (target < 0) return false;
+    if (target < 0) target = 0;
+    if (!nodes[target]) return false;
+    // Есть ли куда двигаться: в самом начале чата подъём невозможен.
+    var canMove = scrollRemaining() > 2 || target > 0;
     if (!scrollToMessageTop(nodes[target])) return false;
-    ASCEND.key = messageKey(nodes[target], target);
-    return true;
+    return canMove;
   }
 
   window.__arenaScrollToAnswer = ascendToAnswer;
@@ -795,7 +826,7 @@
   /** Вниз к концу чата: к последнему сообщению и самому низу полосы прокрутки. */
   window.__arenaScrollToEnd = function () {
     resetAscent();
-    var nodes = messageNodes();
+    var nodes = turnNodes();
     var last = nodes.length ? nodes[nodes.length - 1] : null;
     if (last) {
       var rect = last.getBoundingClientRect();
@@ -905,33 +936,16 @@
 
   /** Диагностика для «Проверки сайта»: что нашлось на странице. */
   window.__arenaScrollInfo = function () {
-    var nodes = messageNodes();
     var box = chatScroller();
+    var report = turnReport();
     return JSON.stringify({
-      messages: nodes.length,
-      turns: turnNodes().length,
-      selector: turnSelector(),
+      turns: report.turns,
+      selector: report.selector,
+      smooth: supportsSmooth(),
       scroller: box ? (box.id || box.className || box.tagName) : 'none',
       remaining: Math.round(scrollRemaining())
     });
   };
-
-  /** Каким признаком нашлись реплики — для «Проверки сайта». */
-  function turnSelector() {
-    var box = chatScroller();
-    if (!box || box === document.scrollingElement || box === document.documentElement) {
-      box = document.body;
-    }
-    if (!box) return 'none';
-    var names = ['[data-turn]', '[data-message-id]', '[data-message-author-role]',
-      '[data-evaluation-user-message]', 'article', '[data-testid="message"]',
-      '[data-testid*="conversation-turn"]'];
-    for (var i = 0; i < names.length; i++) {
-      var n = box.querySelectorAll(names[i]);
-      if (n.length >= 2) return names[i] + ' (' + n.length + ')';
-    }
-    return 'fallback';
-  }
 
   /** Режим «агент»: страница агента, а не обычный чат. */
   function isAgentMode() {

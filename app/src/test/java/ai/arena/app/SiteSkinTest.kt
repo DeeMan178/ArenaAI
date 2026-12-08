@@ -186,7 +186,6 @@ class SiteSkinTest {
             "setAutoScrolling",
             "isAgentMode",
             "keepAgentBottom",
-            "messageNodes",
             "chatScroller",
             "scrollRemaining",
             "atTop",
@@ -212,8 +211,23 @@ class SiteSkinTest {
         assertTrue(source.contains("var minStep = Math.max(120, window.innerHeight * 0.2)"))
         // Точные признаки сообщения важнее эвристики.
         assertTrue(source.contains("[data-testid=\"message\"]"))
-        assertTrue(source.contains("function turnSelector()"))
+        assertTrue(source.contains("function turnScan()"))
+        assertTrue(source.contains("function turnReport()"))
         // Стрелка одна и только вверх.
         assertTrue(source.contains("up: !atTop()"))
+    }
+
+    @Test
+    fun `scrolling is smooth and message list has one source of truth`() {
+        val source = script.readText()
+        // Плавный скролл: свой аниматор, а не рывок.
+        assertTrue(source.contains("function animateScroll("))
+        assertTrue(source.contains("function easeOut(t)"))
+        assertTrue(source.contains("requestAnimationFrame(step)"))
+        // Один и тот же скан используют стрелка и диагностика.
+        assertTrue(source.contains("function turnScan()"))
+        assertTrue(source.contains("function turnNodes()"))
+        assertTrue(source.contains("turnReport()"))
+        assertTrue(source.contains("var TURN_SELECTORS"))
     }
 }
