@@ -1,5 +1,7 @@
 package ai.arena.app.presentation.site
 
+import ai.arena.app.domain.model.PinnedSiteChat
+import ai.arena.app.domain.repository.PinnedSiteChatsRepository
 import ai.arena.app.domain.repository.SettingsRepository
 import ai.arena.app.presentation.launchSafely
 import ai.arena.app.presentation.web.openUrl
@@ -91,6 +93,10 @@ data class SiteUiState(
     val workspaceAvailable: Boolean = false,
     /** Список чатов с сайта (из его боковой панели) для быстрого переключения. */
     val siteChats: List<SiteChat> = emptyList(),
+    /** Закреплённые чаты: локальный список приложения, сайт о нём не знает. */
+    val pinnedChats: List<PinnedSiteChat> = emptyList(),
+    /** Шапку сайт ещё не назвал — показываем спокойный заголовок вместо «Новый чат». */
+    val chatTitleKnown: Boolean = false,
     /** Внизу страницы есть непрочитанное — показываем стрелку «вниз». */
     val canScrollDown: Boolean = false,
     /** Выше есть что смотреть — показываем стрелку «вверх». */
@@ -105,7 +111,10 @@ data class SiteUiState(
  * и видео, режим агента) без API-ключа. WebView живёт в ViewModel, поэтому страница не перезагружается
  * при повороте экрана и при переходах в настройки.
  */
-class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewModel() {
+class SiteViewModel(
+    private val settingsRepository: SettingsRepository,
+    private val pinnedRepository: PinnedSiteChatsRepository,
+) : ViewModel() {
 
     private val _ui = MutableStateFlow(SiteUiState())
     val ui: StateFlow<SiteUiState> = _ui.asStateFlow()
@@ -138,6 +147,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private var chatTitleScript: String? = null
     /** Единый конфиг селекторов сайта: выполняется раньше остальных скриптов. */
     private var selectorsScript: String? = null
+    /** Действия с сайтом: переименование, удаление, закрепление, «Ещё» в панели. */
+    private var actionsScript: String? = null
     private var startScript: ScriptHandler? = null
     private var bridgeAttached = false
     private var androidBridge: ArenaAndroidBridge? = null
@@ -190,6 +201,30 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                 }
         }
         observeBehavior()
+        observePinned()
+    }
+
+    /**
+     * Закреплённые чаты: список хранится локально, страница получает его для меню
+     * «Закрепить / Открепить», а названия подтягиваются из списка чатов сайта.
+     */
+    private fun observePinned() {
+        launchSafely {
+            pinnedRepository.pinned.collect { chats ->
+                _ui.update { it.copy(pinnedChats = chats) }
+                pushPinnedToPage(chats)
+            }
+        }
+    }
+
+    /** Отдаём странице пути закреплённых: по ним подписывается пункт меню. */
+    private fun pushPinnedToPage(chats: List<PinnedSiteChat>) {
+        val view = webView ?: return
+        val paths = JSONArray().apply { chats.forEach { put(it.key) } }
+        view.evaluateJavascript(
+            "window.__arenaSetPinned && window.__arenaSetPinned(${JSONObject.quote(paths.toString())});",
+            null,
+        )
     }
 
     /** Настройки поведения страницы: автоскролл к ответу и режим «агент». */
@@ -330,6 +365,45 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     fun reload() {
         _ui.update { it.copy(error = false, loading = true) }
         webView?.reload()
+    }
+
+    /**
+     * Закрепить или открепить чат. Хранится локально: сайт закреплений не отдаёт,
+     * а переставлять его DOM нельзя — при пагинации порядок ломается.
+     */
+    fun togglePinCurrentChat() {
+        val state = _ui.value
+        val chat = PinnedSiteChat.fromUrl(state.url, state.chatTitle, System.currentTimeMillis())
+        if (chat == null) {
+            notify("Закрепить можно только чат: откройте чат на сайте")
+            return
+        }
+        launchSafely {
+            pinnedRepository.toggle(chat)
+            val nowPinned = _ui.value.pinnedChats.any { it.key == chat.key }
+            notify(if (nowPinned) "Чат откреплён" else "Чат закреплён")
+        }
+    }
+
+    /** Открепить чат из секции «Закреплённые». */
+    fun unpin(key: String) {
+        launchSafely { pinnedRepository.unpin(key) }
+    }
+
+    /** Открыть закреплённый чат по сохранённому адресу. */
+    fun openPinned(url: String) = open(url)
+
+    /**
+     * Спросить у страницы название чата прямо сейчас, не дожидаясь наблюдателя.
+     * Нужно при каждом переходе: сайт меняет чат без перезагрузки, и старое название
+     * в шапке остаётся висеть, пока не нажмёшь «Обновить».
+     */
+    fun refreshChatTitle() {
+        val view = webView ?: return
+        view.evaluateJavascript(TITLE_NOW_JS) { raw ->
+            val title = decodeJsString(raw).trim()
+            if (title.isNotEmpty()) setChatTitle(title)
+        }
     }
 
     /** Открывает штатное действие переименования активного чата на сайте Arena. */
@@ -507,6 +581,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                 it.copy(
                     url = url,
                     chatTitle = defaultChatTitle(url),
+                    chatTitleKnown = defaultChatTitle(url) == NO_CHAT_TITLE,
                     workspaceAvailable = false,
                     loading = true,
                     progress = 0,
@@ -528,6 +603,10 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             if (isArenaHost(url)) {
                 injectScripts(view)
                 view.evaluateJavascript(arenaReadyJs(autoScrollToAnswer, followAgentOutput), null)
+                // Сайт мог открыть чат без перезагрузки: спрашиваем название сразу,
+                // не дожидаясь наблюдателя — иначе в шапке висит «Новый чат».
+                refreshChatTitle()
+                pushPinnedToPage(_ui.value.pinnedChats)
             }
             if (isGoogleHost(url)) checkGoogleBlock(view, url)
         }
@@ -557,13 +636,21 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            val changed = _ui.value.url != url
             _ui.update {
                 it.copy(
                     url = url,
-                    chatTitle = if (it.url == url) it.chatTitle else defaultChatTitle(url),
-                    workspaceAvailable = if (it.url == url) it.workspaceAvailable else false,
+                    chatTitle = if (!changed) it.chatTitle else defaultChatTitle(url),
+                    chatTitleKnown = if (!changed) it.chatTitleKnown else defaultChatTitle(url).isNotBlank(),
+                    workspaceAvailable = if (!changed) it.workspaceAvailable else false,
                     canGoBack = view.canGoBack(),
                 )
+            }
+            // Переход между чатами на сайте — без перезагрузки страницы: название спрашиваем
+            // у страницы сразу, иначе шапка показывает прошлый чат до ручного «Обновить».
+            if (changed && isArenaHost(url)) {
+                view.postDelayed({ refreshChatTitle() }, 120)
+                view.postDelayed({ refreshChatTitle() }, 600)
             }
         }
     }
@@ -753,7 +840,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                     onDiagnostic = ::recordDiagnostic,
                     onChatTitle = ::setChatTitle,
                     onWorkspaceAvailable = ::setWorkspaceAvailable,
-                    onChats = { raw -> _ui.update { it.copy(siteChats = SiteInfoParser.parseChats(raw)) } },
+                    onChats = { raw -> applySiteChats(SiteInfoParser.parseChats(raw)) },
+                    onTogglePin = ::onSitePinRequest,
                     onScrollState = ::setScrollState,
                 ).also { androidBridge = it }
             view.addJavascriptInterface(bridge, BRIDGE_NAME)
@@ -791,6 +879,39 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
     }
 
+    /**
+     * Список чатов сайта пришёл: обновляем шапку и названия закреплённых. Название текущего
+     * чата ищем по адресу — это самый надёжный источник сразу после перехода между чатами.
+     */
+    private fun applySiteChats(chats: List<SiteChat>) {
+        val here = PinnedSiteChat.pathOf(_ui.value.url)
+        val fromList = chats.firstOrNull { PinnedSiteChat.pathOf(it.href) == here }?.title
+        _ui.update { state ->
+            state.copy(
+                siteChats = chats,
+                chatTitle = if (fromList.isNullOrBlank()) state.chatTitle else fromList,
+                chatTitleKnown = state.chatTitleKnown || !fromList.isNullOrBlank(),
+            )
+        }
+        // Названия закреплённых обновляем по свежему списку сайта (ключ — путь чата).
+        val titles = chats.associate { PinnedSiteChat.pathOf(it.href) to it.title }
+        launchSafely { pinnedRepository.syncTitles(titles) }
+    }
+
+    /** Сайт попросил закрепить/открепить чат из своего меню (пункт добавляет приложение). */
+    private fun onSitePinRequest(path: String, url: String, title: String, pinnedAt: Long) {
+        val chat = PinnedSiteChat.fromUrl(path.ifBlank { url }, title, pinnedAt)
+        if (chat == null) {
+            notify("Не удалось определить чат для закрепления")
+            return
+        }
+        launchSafely {
+            pinnedRepository.toggle(chat)
+            val nowPinned = _ui.value.pinnedChats.any { it.key == chat.key }
+            notify(if (nowPinned) "Чат откреплён" else "Чат закреплён")
+        }
+    }
+
     private fun setWorkspaceAvailable(available: Boolean) {
         _ui.update { state ->
             if (state.workspaceAvailable == available) state else state.copy(workspaceAvailable = available)
@@ -801,7 +922,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         val normalized = normalizePageTitle(title)
         _ui.update { state ->
             val nextTitle = normalized.ifBlank { defaultChatTitle(state.url) }
-            if (state.chatTitle == nextTitle) state else state.copy(chatTitle = nextTitle)
+            if (state.chatTitle == nextTitle) {
+                state
+            } else {
+                state.copy(chatTitle = nextTitle, chatTitleKnown = normalized.isNotBlank())
+            }
         }
     }
 
@@ -809,17 +934,24 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         val normalized = normalizePageTitle(title)
         if (normalized.isBlank()) return
         _ui.update { state ->
-            if (state.chatTitle != defaultChatTitle(state.url) || state.chatTitle == normalized) {
-                state
-            } else {
-                state.copy(chatTitle = normalized)
-            }
+            // Название из заголовка документа обновляем всегда, когда оно другое: раньше оно
+            // «залипало» и не перезаписывало имя прошлого чата.
+            if (state.chatTitle == normalized) state
+            else state.copy(chatTitle = normalized, chatTitleKnown = true)
         }
     }
 
+    /**
+     * Заголовок до того, как сайт назовёт чат. Для конкретного чата (`/chat/<id>`) имя
+     * неизвестно — ставим пустую строку и ждём страницу, иначе «Новый чат» залипает в шапке.
+     */
     private fun defaultChatTitle(url: String): String {
         val path = SiteRoutes.pathOf(url)
-        return if (path == "/chat" || path.startsWith("/chat/")) "Новый чат" else ""
+        return when {
+            path == "/chat" -> "Новый чат"
+            path.startsWith("/chat/") -> NO_CHAT_TITLE
+            else -> ""
+        }
     }
 
     private fun normalizePageTitle(value: String): String {
@@ -958,6 +1090,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private fun skinSource(view: WebView): String =
         skinScript ?: SiteSkin.script(view.context.assets).also { skinScript = it }
 
+    /** Действия с сайтом: заголовок, переименование, удаление, закрепление, «Ещё». */
+    private fun actionsSource(view: WebView): String =
+        actionsScript ?: view.context.assets.open(ACTIONS_ASSET).bufferedReader().use { it.readText() }
+            .also { actionsScript = it }
+
     /** Скрипт нативной шапки: заголовок чата, доступность файлов, переименование и рабочая область. */
     private fun chatTitleSource(view: WebView): String =
         chatTitleScript ?: view.context.assets.open("arena_chat_title.js").bufferedReader().use { it.readText() }
@@ -991,6 +1128,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private fun injectScripts(view: WebView) {
         // Конфиг селекторов не зависит от оформления: без него не работают шапка и меню.
         view.evaluateJavascript(selectorsSource(view), null)
+        // Действия с сайтом нужны всегда: это переименование, удаление, закрепление, «Ещё».
+        view.evaluateJavascript(actionsSource(view), null)
         if (skinEnabled) view.evaluateJavascript(skinSource(view), null)
         injectTranslator(view)
         view.evaluateJavascript(chatTitleSource(view), null)
@@ -1115,6 +1254,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         private val onChatTitle: (String) -> Unit,
         private val onWorkspaceAvailable: (Boolean) -> Unit,
         private val onChats: (String) -> Unit,
+        private val onTogglePin: (String, String, String, Long) -> Unit,
         private val onScrollState: (Boolean, Boolean) -> Unit,
     ) {
         private var name = "arena-file"
@@ -1185,6 +1325,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             onChats(json)
         }
 
+        /** Пункт «Закрепить / Открепить» в меню чата на сайте. */
+        @JavascriptInterface
+        fun togglePin(path: String, url: String, title: String, pinnedAt: Long) =
+            onTogglePin(path, url, title, pinnedAt)
+
         /** Есть ли куда листать вниз и вверх: от этого зависят плавающие стрелки. */
         @JavascriptInterface
         fun setScrollState(canScrollDown: Boolean, canScrollUp: Boolean) =
@@ -1205,8 +1350,14 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private companion object {
         const val BRIDGE_NAME = "ArenaAndroid"
 
+        /** Название чата ещё не пришло от сайта: в шапке показываем «Arena AI», не «Новый чат». */
+        const val NO_CHAT_TITLE = ""
+
         /** Единый конфиг селекторов сайта. */
         const val SELECTORS_ASSET = "arena_selectors.js"
+
+        /** Действия с сайтом: переименование, удаление, закрепление, «Ещё» в панели. */
+        const val ACTIONS_ASSET = "arena_site_actions.js"
 
         /** Страницы, на которых выполняются скрипты оформления и перевода. */
         val ARENA_ORIGIN_RULES = setOf("https://arena.ai", "https://*.arena.ai")
@@ -1270,6 +1421,21 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
               }
             })();
         """
+
+        /**
+         * Название открытого чата прямо сейчас: шапка сайта → список панели → заголовок
+         * страницы. Спрашиваем при каждом переходе между чатами.
+         */
+        val TITLE_NOW_JS = """
+            (function () {
+              try {
+                if (window.__arenaChatTitleNow) return window.__arenaChatTitleNow();
+                return document.title || '';
+              } catch (error) {
+                return '';
+              }
+            })();
+        """.trimIndent()
 
         /** Отчёт по конфигу селекторов: какие точки сайта нашлись, а какие исчезли после редизайна. */
         val SELECTORS_JS =

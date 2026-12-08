@@ -9,6 +9,7 @@ import ai.arena.app.domain.model.LibraryItemType
 import ai.arena.app.domain.model.Message
 import ai.arena.app.domain.model.ModelInfo
 import ai.arena.app.domain.model.Notebook
+import ai.arena.app.domain.model.PinnedSiteChat
 import ai.arena.app.domain.model.ProviderType
 import ai.arena.app.domain.model.ScheduledTask
 import ai.arena.app.domain.model.StreamEvent
@@ -76,4 +77,26 @@ interface SettingsRepository {
     suspend fun update(transform: (AppSettings) -> AppSettings)
     suspend fun apiKey(type: ProviderType): String
     suspend fun setApiKey(type: ProviderType, key: String)
+}
+
+/**
+ * Закреплённые чаты сайта Arena AI. Хранятся локально: сайт их не знает и не отдаёт,
+ * поэтому список живёт только на устройстве.
+ */
+interface PinnedSiteChatsRepository {
+    val pinned: Flow<List<PinnedSiteChat>>
+
+    /** Закрепить или открепить: одно действие для меню «Закрепить» / «Открепить». */
+    suspend fun toggle(chat: PinnedSiteChat)
+
+    suspend fun unpin(key: String)
+
+    /**
+     * Обновить названия по свежему списку чатов сайта (ключ — путь чата).
+     * Чаты, которых в списке нет, остаются как есть: список может быть неполным.
+     */
+    suspend fun syncTitles(titles: Map<String, String>)
+
+    /** Убрать из закреплённых удалённые чаты. */
+    suspend fun forget(keys: Set<String>)
 }

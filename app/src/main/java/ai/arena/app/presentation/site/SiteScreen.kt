@@ -12,6 +12,8 @@ import ai.arena.app.presentation.notebooks.NotebooksViewModel
 import ai.arena.app.presentation.theme.AccentBlue
 import ai.arena.app.presentation.theme.Graphite
 import ai.arena.app.presentation.theme.SurfaceDark
+import ai.arena.app.presentation.theme.SurfaceDarkElevated
+import ai.arena.app.presentation.theme.TextTertiary
 import ai.arena.app.presentation.theme.TextPrimary
 import ai.arena.app.presentation.theme.TextSecondary
 import ai.arena.app.presentation.web.openUrl
@@ -42,14 +44,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +67,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -119,6 +128,8 @@ fun SiteRoute(
     val drawerUi by drawerViewModel.ui.collectAsStateWithLifecycle()
     val notebooks by notebooksViewModel.notebooks.collectAsStateWithLifecycle()
     val canRenameActiveChat = isArenaChatPage(ui.url) && ui.chatTitle.isNotBlank()
+    // Закрепление возможно только для конкретного чата, а не для главной сайта.
+    val isPinnedNow = ui.pinnedChats.any { it.key == PinnedSiteChat.pathOf(ui.url) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -278,6 +289,12 @@ fun SiteRoute(
                         onOpenNotebook = { id -> navigate(Routes.notebookDetail(id)) },
                         onOpenSettings = { navigate(Routes.SETTINGS) },
                         onToggleApiSections = onToggleApiSections,
+                        pinnedChats = ui.pinnedChats,
+                        onOpenPinned = { chat ->
+                            closeDrawer()
+                            siteViewModel.openPinned(chat.url)
+                        },
+                        onUnpin = siteViewModel::unpin,
                     )
                 }
             },
@@ -289,6 +306,8 @@ fun SiteRoute(
             ) {
                 SiteTopBar(
                     title = ui.chatTitle.ifBlank { "Arena AI" },
+                    pinned = isPinnedNow,
+                    onTogglePin = siteViewModel::togglePinCurrentChat,
                     titleClickable = canRenameActiveChat,
                     workspaceAvailable = ui.workspaceAvailable || isArenaAgentPage(ui.url),
                     drawerOpen = drawerState.isOpen,
@@ -530,79 +549,38 @@ fun SiteRoute(
         )
     }
 
+    // Выбор источника файла — нижняя шторка в стиле Gemini: три круглые кнопки с подписями.
     chooserTypes?.let { types ->
-        val allowPhoto = types.any { it == "*/*" || it.startsWith("image/") }
-        AlertDialog(
-            onDismissRequest = {
+        FileChooserSheet(
+            allowPhoto = types.any { it == "*/*" || it.startsWith("image/") },
+            onDismiss = {
                 chooserTypes = null
                 siteViewModel.onFileChooserCancelled()
             },
-            containerColor = SurfaceDark,
-            shape = RoundedCornerShape(28.dp),
-            title = { Text("Добавить файл", color = TextPrimary) },
-            text = {
-                Text(
-                    text = if (allowPhoto) {
-                        "Фото из галереи, снимок камерой или любой файл из памяти телефона."
-                    } else {
-                        "Выберите файл из памяти телефона или сделайте снимок камерой."
-                    },
-                    color = TextSecondary,
-                )
+            onFiles = {
+                chooserTypes = null
+                filePicker.launch(types)
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        chooserTypes = null
-                        filePicker.launch(types)
-                    },
-                ) {
-                    Text("Выбрать файл", color = AccentBlue)
-                }
+            onGallery = {
+                chooserTypes = null
+                runCatching {
+                    galleryLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                }.onFailure { siteViewModel.onFileChooserCancelled() }
             },
-            dismissButton = {
-                if (allowPhoto) {
-                    Row {
-                        TextButton(
-                            onClick = {
-                                chooserTypes = null
-                                runCatching {
-                                    galleryLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                    )
-                                }.onFailure { siteViewModel.onFileChooserCancelled() }
-                            },
-                        ) {
-                            Text("Галерея", color = AccentBlue)
-                        }
-                        TextButton(
-                            onClick = {
-                                chooserTypes = null
-                                val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "capture.jpg")
-                                val uri = runCatching {
-                                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                                }.getOrNull()
-                                if (uri == null) {
-                                    siteViewModel.onFileChooserCancelled()
-                                } else {
-                                    cameraUri = uri
-                                    runCatching { cameraLauncher.launch(uri) }
-                                        .onFailure { siteViewModel.onFileChooserCancelled() }
-                                }
-                            },
-                        ) {
-                            Text("Камера", color = TextSecondary)
-                        }
-                    }
+            onCamera = {
+                chooserTypes = null
+                val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "capture.jpg")
+                val uri = runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                }.getOrNull()
+                if (uri == null) {
+                    siteViewModel.onFileChooserCancelled()
                 } else {
-                    TextButton(
-                        onClick = {
-                            chooserTypes = null
-                            siteViewModel.onFileChooserCancelled()
-                        },
-                    ) {
-                        Text("Отмена", color = TextSecondary)
-                    }
+                    cameraUri = uri
+                    runCatching { cameraLauncher.launch(uri) }
+                        .onFailure { siteViewModel.onFileChooserCancelled() }
                 }
             },
         )
@@ -875,5 +853,106 @@ private fun SiteError(
                 Text("Открыть в браузере")
             }
         }
+    }
+}
+
+/**
+ * Нижняя шторка «Добавить файл» в стиле Gemini: круглые кнопки-иконки в один ряд
+ * с подписями под ними. Пользователь выбирает источник одним касанием.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileChooserSheet(
+    allowPhoto: Boolean,
+    onDismiss: () -> Unit,
+    onFiles: () -> Unit,
+    onGallery: () -> Unit,
+    onCamera: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SurfaceDark,
+        scrimColor = Color.Black.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .background(TextTertiary, RoundedCornerShape(999.dp)),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+        ) {
+            Text(
+                text = "Добавить файл",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                modifier = Modifier.padding(bottom = 18.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                if (allowPhoto) {
+                    FileSourceButton(
+                        icon = Icons.Outlined.PhotoCamera,
+                        label = "Камера",
+                        onClick = onCamera,
+                    )
+                    FileSourceButton(
+                        icon = Icons.Outlined.PhotoLibrary,
+                        label = "Галерея",
+                        onClick = onGallery,
+                    )
+                }
+                FileSourceButton(
+                    icon = Icons.Outlined.AttachFile,
+                    label = "Файлы",
+                    onClick = onFiles,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+/** Круглая кнопка источника файла с подписью под ней. */
+@Composable
+private fun FileSourceButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(SurfaceDarkElevated)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = AccentBlue,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = TextSecondary,
+        )
     }
 }

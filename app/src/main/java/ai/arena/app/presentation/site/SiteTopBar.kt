@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,6 +54,8 @@ internal fun SiteTopBar(
     onMenu: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    pinned: Boolean,
+    onTogglePin: () -> Unit,
     onOpenWorkspace: () -> Unit,
     onRefresh: () -> Unit,
     onNewChat: () -> Unit,
@@ -124,6 +127,21 @@ internal fun SiteTopBar(
                     onClick = {
                         titleMenuOpen = false
                         onRename()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(if (pinned) "Открепить" else "Закрепить", color = TextPrimary) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.PushPin,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        titleMenuOpen = false
+                        onTogglePin()
                     },
                 )
                 DropdownMenuItem(

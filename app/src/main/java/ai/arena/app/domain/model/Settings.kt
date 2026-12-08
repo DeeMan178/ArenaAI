@@ -42,6 +42,16 @@ data class ProviderConfig(
     val headers: Map<String, String> = emptyMap(),
 )
 
+/**
+ * Режим работы приложения.
+ *
+ * [SITE] — основной: сайт Arena AI внутри приложения, ключ не нужен.
+ * [API] — расширенный: свой чат через API-ключ (Arena, OpenAI, Gemini, Anthropic).
+ * В режиме сайта настройки API скрыты: экран остаётся чистым.
+ */
+@Serializable
+enum class WorkMode { SITE, API }
+
 @Serializable
 data class AppSettings(
     val activeProvider: ProviderType = ProviderType.ARENA,
@@ -60,7 +70,13 @@ data class AppSettings(
     val siteBrowserUserAgent: Boolean = true,
     /** Оформление сайта в стиле Gemini (цвета, шрифты, формы). */
     val siteGeminiSkin: Boolean = true,
-    /** Показывать в меню разделы, которые работают через API-ключ. */
+    /**
+     * Режим работы: сайт или прямой API. Заменяет старый тумблер «Показывать API-разделы» —
+     * место правды теперь одно, в настройках.
+     */
+    val workMode: WorkMode = WorkMode.SITE,
+
+    /** Показывать в меню разделы, которые работают через API-ключ (следствие [workMode]). */
     val showApiSections: Boolean = false,
     /** После ответа модели перематывать экран к началу ответа (режим чата). */
     val autoScrollToAnswer: Boolean = true,

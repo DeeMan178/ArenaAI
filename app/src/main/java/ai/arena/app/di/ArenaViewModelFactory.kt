@@ -25,8 +25,10 @@ class ArenaViewModelFactory(private val container: AppContainer) : ViewModelProv
             settingsRepository = container.settingsRepository,
         ) as T
 
-        modelClass.isAssignableFrom(SiteViewModel::class.java) ->
-            SiteViewModel(container.settingsRepository) as T
+        modelClass.isAssignableFrom(SiteViewModel::class.java) -> SiteViewModel(
+            settingsRepository = container.settingsRepository,
+            pinnedRepository = container.pinnedSiteChatsRepository,
+        ) as T
 
         modelClass.isAssignableFrom(ChatViewModel::class.java) -> ChatViewModel(
             chatRepository = container.chatRepository,
