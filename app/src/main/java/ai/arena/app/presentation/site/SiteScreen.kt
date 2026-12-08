@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -370,7 +371,9 @@ fun SiteRoute(
                     // не зависят от разметки сайта и не перекрывают текст ответа.
                     ScrollNavButtons(
                         canScrollUp = ui.canScrollUp,
+                        canScrollDown = ui.canScrollDown,
                         onUp = siteViewModel::scrollToAnswerStart,
+                        onDown = siteViewModel::scrollToEnd,
                     )
                 }
             }
@@ -729,11 +732,12 @@ private fun PopupOverlay(
 @Composable
 private fun ScrollNavButtons(
     canScrollUp: Boolean,
+    canScrollDown: Boolean,
     onUp: () -> Unit,
+    onDown: () -> Unit,
 ) {
-    // Стрелка держится в правом верхнем углу, под шапкой: там она не закрывает текст
-    // ответа и не мешает ни полю ввода, ни кнопкам под ним.
     Box(modifier = Modifier.fillMaxSize()) {
+        // Вверх: к началу ответа, повторные нажатия ведут выше.
         NavArrow(
             icon = Icons.Outlined.KeyboardArrowUp,
             label = "К началу ответа",
@@ -742,6 +746,17 @@ private fun ScrollNavButtons(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 10.dp, end = 8.dp),
+        )
+        // Вниз: к концу переписки, как кнопка сайта. Появляется только когда есть
+        // куда листать — и на странице чата, и в режиме «агент».
+        NavArrow(
+            icon = Icons.Outlined.KeyboardArrowDown,
+            label = "В конец чата",
+            visible = canScrollDown,
+            onClick = onDown,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(bottom = 12.dp, end = 8.dp),
         )
     }
 }

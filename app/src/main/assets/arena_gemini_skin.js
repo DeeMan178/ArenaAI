@@ -889,25 +889,39 @@
   /** Вниз к концу чата: к последнему сообщению и самому низу полосы прокрутки. */
   window.__arenaScrollToEnd = function () {
     resetAscent();
+    // Прокручиваем все контейнеры вокруг последней реплики: сайт может держать
+    // переписку и в основном скроллере, и во вложенном. Плюс сам документ.
     var nodes = turnNodes();
     var last = nodes.length ? nodes[nodes.length - 1] : null;
+    var boxes = [];
     if (last) {
-      var rect = last.getBoundingClientRect();
-      var delta = rect.bottom - window.innerHeight + 24;
       for (var el = last.parentElement; el; el = el.parentElement) {
         var style = getComputedStyle(el);
         if (el.scrollHeight > el.clientHeight &&
             (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay')) {
-          el.scrollTop = el.scrollTop + delta;
+          boxes.push(el);
         }
       }
-      var root = document.scrollingElement || document.documentElement;
-      if (root) root.scrollTop = root.scrollHeight;
     }
-    var doc = document.scrollingElement || document.documentElement;
-    if (doc) doc.scrollTop = doc.scrollHeight;
+    var main = chatScroller();
+    if (main && boxes.indexOf(main) < 0) boxes.unshift(main);
+    for (var i = 0; i < boxes.length; i++) {
+      boxes[i].scrollTop = boxes[i].scrollHeight;
+    }
+    var root = document.scrollingElement || document.documentElement;
+    if (root) root.scrollTop = root.scrollHeight;
+    // Полсекунды подтягиваем низ: сайт дописывает блоки после команды.
+    var until = Date.now() + 500;
+    (function settle() {
+      for (var b = 0; b < boxes.length; b++) {
+        boxes[b].scrollTop = boxes[b].scrollHeight;
+      }
+      if (root) root.scrollTop = root.scrollHeight;
+      if (Date.now() < until) setTimeout(settle, 60);
+    })();
     return true;
   };
+
 
   /**
    * Название и список чатов из боковой панели сайта. Приложение использует их для шапки
@@ -959,13 +973,18 @@
   // сайта и не перекрывают текст. Скрипт лишь сообщает, есть ли куда листать, и умеет
   // прокручивать страницу по команде.
 
+  /** Сколько ещё можно листать вниз: максимум по всем прокручиваемым контейнерам. */
   function scrollRemaining() {
-    var box = chatScroller();
-    if (!box) return 0;
-    if (box === document.scrollingElement || box === document.documentElement) {
-      return Math.max(0, document.documentElement.scrollHeight - window.scrollY - window.innerHeight);
+    var best = 0;
+    var main = chatScroller();
+    if (main && main !== document.scrollingElement && main !== document.documentElement) {
+      best = Math.max(0, main.scrollHeight - main.scrollTop - main.clientHeight);
     }
-    return Math.max(0, box.scrollHeight - box.scrollTop - box.clientHeight);
+    var root = document.scrollingElement || document.documentElement;
+    if (root) {
+      best = Math.max(best, root.scrollHeight - window.scrollY - window.innerHeight);
+    }
+    return Math.max(0, Math.round(best));
   }
 
   function atTop() {
@@ -984,7 +1003,7 @@
     try {
       var turns = turnNodes();
       return JSON.stringify({
-        down: scrollRemaining() > 120,
+        down: scrollRemaining() > 8,
         up: !atTop() || turns.length > 1,
         remaining: Math.round(scrollRemaining()),
         messages: turns.length

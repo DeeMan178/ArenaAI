@@ -250,13 +250,16 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
     }
 
-    /** Вниз к концу чата: стрелка у нижнего края экрана. */
+    /** Вниз к концу чата — как кнопка сайта: доводит до самого низа. */
     fun scrollToEnd() {
-        webView?.evaluateJavascript(
-            "window.__arenaScrollToEnd ? String(window.__arenaScrollToEnd()) : 'false'; " +
-                "window.__arenaScrollPing && window.__arenaScrollPing();",
-            null,
-        )
+        val view = webView ?: return
+        view.evaluateJavascript(
+            "window.__arenaScrollToEnd ? String(window.__arenaScrollToEnd()) : 'false'",
+        ) { _ ->
+            // Сайт дописывает блоки после команды — пересчитываем состояние чуть позже.
+            view.postDelayed({ refreshScrollState() }, 250)
+            view.postDelayed({ refreshScrollState() }, 650)
+        }
     }
 
     /**

@@ -108,8 +108,10 @@ class SiteSkinTest {
         assertTrue(screen.contains("ScrollNavButtons("))
         assertTrue(screen.contains("NavArrow("))
         assertTrue(screen.contains("KeyboardArrowUp"))
-        // Нижняя стрелка убрана: к концу чата всегда можно дотянуть пальцем.
-        assertFalse(screen.contains("KeyboardArrowDown"))
+        // Нижняя стрелка есть на всех страницах: и в чате, и в режиме «агент».
+        assertTrue(screen.contains("KeyboardArrowDown"))
+        assertTrue(screen.contains("canScrollDown = ui.canScrollDown"))
+        assertTrue(screen.contains("Alignment.BottomEnd"))
         assertTrue(screen.contains("0x8C202124"))
         // Прозрачность плавно меняется, а не прыгает.
         assertTrue(screen.contains("animateFloatAsState"))
@@ -217,7 +219,8 @@ class SiteSkinTest {
         // Лента должна включать обе стороны диалога, а не только сообщения пользователя.
         assertTrue(source.contains("function conversationListing("))
         assertTrue(source.contains("function turnReport()"))
-        // Стрелка одна и только вверх.
+        // Стрелка вниз доступна при любой прокрутке, а не только больше 120 px.
+        assertTrue(source.contains("down: scrollRemaining() > 8"))
         assertTrue(source.contains("up: !atTop()"))
         // Никаких уведомлений «это верхний ответ».
         assertFalse(viewModel.contains("Выше ответов нет"))
