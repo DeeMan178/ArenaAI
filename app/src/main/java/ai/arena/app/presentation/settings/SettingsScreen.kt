@@ -193,16 +193,14 @@ fun SettingsRoute(
                     }
                 }
 
-                item {
+                // Провайдер и параметры генерации не имеют смысла в режиме сайта:
+                // их просто нет на экране, а не «спрятаны в свёрнутый блок».
+                if (settings.workMode == WorkMode.API) item {
                     SettingsCard(
                         title = "Подключение",
-                        subtitle = if (settings.workMode == WorkMode.API) {
-                            "Ключ и адрес сервиса для прямого доступа к моделям"
-                        } else {
-                            "Ключ API не нужен: включите расширенный режим, чтобы настроить провайдера"
-                        },
+                        subtitle = "Ключ и адрес сервиса для прямого доступа к моделям",
                         collapsible = true,
-                        initiallyExpanded = settings.workMode == WorkMode.API,
+                        initiallyExpanded = true,
                     ) {
                         ProviderType.entries.forEach { type ->
                             ProviderRow(
@@ -425,11 +423,11 @@ fun SettingsRoute(
                     }
                 }
 
-                item {
+                if (settings.workMode == WorkMode.API) item {
                     SettingsCard(
                         title = "Параметры генерации",
                         collapsible = true,
-                        initiallyExpanded = settings.workMode == WorkMode.API,
+                        initiallyExpanded = true,
                     ) {
                         var systemPrompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
                         ArenaTextField(

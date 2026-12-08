@@ -332,7 +332,15 @@
     if (scope) scope.removeAttribute('data-arena-decorated');
   }
 
+  /**
+   * Передаёт закрепление в приложение.
+   *
+   * Мост вызывается в try/catch, а результат пишется в журнал проверки сайта: раньше сбой
+   * здесь был неотличим от «кнопка не нажимается». Если метод не найден (старая сборка),
+   * событие всё равно уходит — его ловит слушатель документа.
+   */
   function togglePin(path, title) {
+    var sent = false;
     try {
       if (window.ArenaAndroid && typeof window.ArenaAndroid.togglePin === 'function') {
         // Время передаём строкой: числа из JS приходят в мост как double.
@@ -342,10 +350,21 @@
           String(title || '').slice(0, 120),
           String(Date.now())
         );
+        sent = true;
       }
     } catch (error) {
-      /* приложение старее скрипта: закрепление просто не появится */
+      sent = false;
+      report('pin', 'мост недоступен: ' + (error && error.message));
     }
+    try {
+      document.dispatchEvent(new CustomEvent('arena-pin', {
+        detail: { path: path, title: String(title || '').slice(0, 120) },
+      }));
+    } catch (error) {
+      /* без CustomEvent остаётся только мост */
+    }
+    if (!sent) report('pin', 'закрепление ' + path + ' отправлено событием arena-pin');
+    return sent;
   }
 
   /** Приложение передаёт список закреплённых путей: по нему подпись пункта «Открепить». */
@@ -356,118 +375,340 @@
     } catch (error) {
       window.__arenaPinned = [];
     }
+    if (typeof schedule === 'function') schedule();
     return true;
   };
 
-  // ---------- Боковая панель: «Новый чат» и «Ещё» ----------
+  // ---------- Боковая панель: закреплённые, «Ещё», меню чатов ----------
 
-  var MORE_STYLE_ID = 'arena-sidebar-more';
+  var PANEL_STYLE_ID = 'arena-sidebar-panel';
 
-  function ensureMoreStyle() {
-    if (document.getElementById(MORE_STYLE_ID)) return;
+  function ensurePanelStyle() {
+    if (document.getElementById(PANEL_STYLE_ID)) return;
     var parent = document.head || document.documentElement;
     if (!parent) return;
     var style = document.createElement('style');
-    style.id = MORE_STYLE_ID;
-    // Скрываем вторичные пункты панели, пока «Ещё» не нажато. Классы ставит скрипт ниже.
-    style.textContent =
-      '[data-sidebar="sidebar"] .arena-sidebar-secondary { display: none !important; }\n' +
-      '[data-sidebar="sidebar"].arena-more-open .arena-sidebar-secondary { display: flex !important; }\n' +
-      '[data-sidebar="sidebar"] .arena-more-toggle { cursor: pointer; }\n';
+    style.id = PANEL_STYLE_ID;
+    style.textContent = [
+      // Наша секция закреплённых повторяет вид строк панели сайта.
+      '.arena-pinned-block { display: block; margin: 2px 0 10px; }',
+      '.arena-pinned-title { display: flex; align-items: center; gap: 6px; padding: 6px 12px;',
+      '  font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;',
+      '  opacity: .55; }',
+      '.arena-pinned-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px;',
+      '  border-radius: 9999px; cursor: pointer; text-decoration: none; color: inherit; }',
+      '.arena-pinned-row:hover { background: rgba(255,255,255,.06); }',
+      '.arena-pinned-row .arena-pinned-name { flex: 1; min-width: 0; overflow: hidden;',
+      '  text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }',
+      '.arena-pinned-row .arena-unpin { border: 0; background: transparent; color: inherit;',
+      '  opacity: .5; font-size: 16px; line-height: 1; padding: 4px 6px; border-radius: 9999px;',
+      '  cursor: pointer; }',
+      '.arena-pinned-row .arena-unpin:hover { opacity: 1; background: rgba(255,255,255,.08); }',
+      // Строка чата — ссылка на всю ширину: её слой не должен накрывать нашу «⋯».
+      '[data-arena-role="row-menu"] { pointer-events: auto; }',
+      '[data-sidebar="sidebar"] a[href*="/c/"] { position: relative; }',
+    ].join('\n');
     parent.appendChild(style);
   }
 
-  /**
-   * Родитель-список пунктов панели: тот, где лежит «Новый чат».
-   * Если селектор «Нового чата» не сработал, ищем по тексту — сайт меняет разметку чаще,
-   * чем подпись пункта.
-   */
+  /** Свободная строка панели: родитель списка чатов или сам список. */
   function sidebarList() {
-    var newChat = find('sidebarNewChat', ['a[href="/chat"]', '[data-perf-target*="new-chat"]']);
-    if (!newChat) {
-      var sidebar = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
-      if (!sidebar) return null;
-      var links = sidebar.querySelectorAll('a, button');
-      var wanted = textLabels('sidebarNewChat', ['new chat', 'новый чат']);
-      for (var i = 0; i < links.length; i++) {
-        var href = pathOf(links[i].getAttribute('href') || '');
-        var text = lower(links[i].textContent);
-        if (href === '/chat' || wanted.indexOf(text) >= 0) {
-          newChat = links[i];
-          break;
-        }
-      }
+    var sidebar = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
+    if (!sidebar) return null;
+    var rows = findAll('sidebarChatRow', ['[data-sidebar="sidebar"] a[href*="/c/"]', 'aside a[href*="/c/"]']);
+    if (rows.length && rows[0].parentElement && sidebar.contains(rows[0].parentElement)) {
+      return rows[0].parentElement;
     }
-    if (newChat && newChat.parentElement) return newChat.parentElement;
-    var box = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
-    return box || null;
+    var newChat = find('sidebarNewChat', ['a[href="/chat"]', '[data-perf-target*="new-chat"]']);
+    if (newChat && newChat.parentElement && sidebar.contains(newChat.parentElement)) {
+      return newChat.parentElement;
+    }
+    return sidebar;
   }
 
-  /** Помечаем вторичные пункты (рейтинг, inbox, поиск) и прячем их под «Ещё». */
+  /** Блок заголовка группы чатов («TODAY», «YESTERDAY»): выше него закреплённые не ставим. */
+  function firstGroupHeader(list) {
+    if (!list) return null;
+    var nodes = list.querySelectorAll('h1, h2, h3, h4, [role="heading"], div, span, p');
+    var rows = findAll('sidebarChatRow', []);
+    var firstRow = rows.length ? rows[0] : null;
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (firstRow && !(node.compareDocumentPosition(firstRow) & 4)) continue;
+      var text = norm(node.textContent);
+      // «TODAY», «Вчера», «РАНЕЕ» — короткая подпись без ссылок.
+      if (text && text.length <= 24 && !node.querySelector('a, button') && /^[A-ZА-ЯЁ][A-ZА-ЯЁa-zа-яё ]{2,23}$/.test(text)) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Секция «Закреплённые» в панели сайта.
+   *
+   * Закрепления хранит приложение: сайт о них не знает. Порядок списка чатов сайта не
+   * меняем — своя группа вставляется выше первой группы истории, поэтому подгрузка
+   * истории порциями её не ломает.
+   */
+  function renderPinned(list) {
+    var pinned = Array.isArray(window.__arenaPinned) ? window.__arenaPinned : [];
+    var existing = document.querySelector('.arena-pinned-block');
+    if (!list || !pinned.length) {
+      if (existing) existing.remove();
+      return;
+    }
+    var block = existing;
+    if (!block) {
+      block = document.createElement('div');
+      block.className = 'arena-pinned-block';
+    }
+    var signature = pinned.join('|');
+    if (block.getAttribute('data-arena-signature') !== signature) {
+      block.setAttribute('data-arena-signature', signature);
+      block.innerHTML = '';
+      var title = document.createElement('div');
+      title.className = 'arena-pinned-title';
+      title.textContent = 'Закреплённые';
+      block.appendChild(title);
+      pinned.forEach(function (item) {
+        var path = typeof item === 'string' ? item : item.path;
+        var name = typeof item === 'string' ? item : item.title;
+        if (!path) return;
+        var row = document.createElement('div');
+        row.className = 'arena-pinned-row';
+        row.setAttribute('data-arena-role', 'pinned-chat');
+        row.setAttribute('data-path', path);
+        var pin = document.createElement('span');
+        pin.textContent = '\uD83D\uDCCC';
+        pin.setAttribute('aria-hidden', 'true');
+        var label = document.createElement('span');
+        label.className = 'arena-pinned-name';
+        label.textContent = name || path;
+        var unpin = document.createElement('button');
+        unpin.type = 'button';
+        unpin.className = 'arena-unpin';
+        unpin.setAttribute('aria-label', 'Открепить');
+        unpin.textContent = '\u00D7';
+        unpin.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          togglePin(path, name);
+        }, true);
+        row.addEventListener('click', function (event) {
+          // Крестик открепления живёт внутри строки: его нажатие не должно открывать чат.
+          var target = event.target;
+          if (target && target.closest && target.closest('.arena-unpin')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          location.href = path;
+        }, true);
+        row.appendChild(pin);
+        row.appendChild(label);
+        row.appendChild(unpin);
+        block.appendChild(row);
+      });
+    }
+    // Место: перед первой группой истории, сразу после «Нового чата».
+    var header = firstGroupHeader(list);
+    if (header && header.parentElement) {
+      if (block.nextElementSibling !== header) header.parentElement.insertBefore(block, header);
+    } else if (block.parentElement !== list) {
+      list.insertBefore(block, list.firstChild);
+    }
+  }
+
+  /** «Ещё» сайта раскрывает пункты на месте: подпись сайта остаётся единственной. */
+  var secondaryOpen = false;
+
+  function applySecondary() {
+    var sidebar = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
+    if (!sidebar) return;
+    var rows = document.querySelectorAll('[data-arena-secondary="1"]');
+    for (var i = 0; i < rows.length; i++) {
+      if (!sidebar.contains(rows[i])) continue;
+      rows[i].style.display = secondaryOpen ? '' : 'none';
+    }
+  }
+
+  /** Помечаем вторичные пункты (рейтинг, inbox, поиск) и слушаем штатное «Ещё» сайта. */
   function markSecondary() {
     var sidebar = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
     if (!sidebar) return;
-    var secondary = [];
+    var count = 0;
     ['sidebarRating', 'sidebarInbox', 'sidebarSearch'].forEach(function (key) {
       findAll(key, []).forEach(function (node) {
         if (!sidebar.contains(node)) return;
         var row = node.closest('a, button, li') || node;
-        if (row && secondary.indexOf(row) < 0) secondary.push(row);
+        if (!row || row.getAttribute('data-arena-secondary') === '1') return;
+        row.setAttribute('data-arena-secondary', '1');
+        count++;
       });
     });
-    if (!secondary.length) return;
-    var list = sidebarList();
-    if (!list) return;
-    // Кнопка «Ещё» — одна на панель, ставится сразу после вторичных пунктов.
-    var toggle = list.querySelector('.arena-more-toggle');
-    if (!toggle) {
-      toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'arena-more-toggle arena-sidebar-secondary-toggle';
-      toggle.setAttribute('data-arena-role', 'more');
-      toggle.style.cssText =
-        'display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:0 16px;' +
-        'margin:2px 0;border:0;border-radius:9999px;background:transparent;color:inherit;' +
-        'font:inherit;text-align:left;';
-      toggle.addEventListener('click', function (event) {
+    if (count) applySecondary();
+
+    // Своё «Ещё» больше не создаём: на сайте она уже есть, а вторая кнопка путает.
+    var more = find('sidebarMore', ['[data-perf-target*="more"]']);
+    if (more && more.getAttribute('data-arena-more') !== '1') {
+      more.setAttribute('data-arena-more', '1');
+      more.addEventListener('click', function (event) {
+        // Раскрываем свои пункты на месте: переход на страницу «Ещё» не нужен.
         event.preventDefault();
         event.stopPropagation();
-        var sidebarNode = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
-        if (!sidebarNode) return;
-        var open = sidebarNode.classList.toggle('arena-more-open');
-        var label = toggle.querySelector('span');
-        if (label) label.textContent = open ? 'Свернуть' : 'Ещё';
-        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        secondaryOpen = !secondaryOpen;
+        applySecondary();
+        more.setAttribute('aria-expanded', secondaryOpen ? 'true' : 'false');
       }, true);
-      var icon = document.createElement('span');
-      icon.setAttribute('aria-hidden', 'true');
-      icon.style.cssText = 'display:inline-flex;width:20px;justify-content:center;opacity:.85;';
-      icon.textContent = '⋯';
-      var text = document.createElement('span');
-      text.textContent = 'Ещё';
-      toggle.appendChild(icon);
-      toggle.appendChild(text);
-      toggle.setAttribute('aria-label', 'Ещё разделы');
-      toggle.setAttribute('aria-expanded', 'false');
     }
-    secondary.forEach(function (row) {
-      if (row.classList.contains('arena-sidebar-secondary')) return;
-      row.classList.add('arena-sidebar-secondary');
+    // Уже созданная ранее кнопка удаляется: обновление поверх прошлой сборки.
+    document.querySelectorAll('.arena-more-toggle').forEach(function (node) { node.remove(); });
+  }
+
+  /** Кнопка «⋯» в каждой строке чата: меню открывается сразу, без поиска. */
+  var DOTS_LABEL = 'Действия с чатом';
+
+  function decorateChatRows() {
+    var sidebar = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
+    if (!sidebar) return;
+    var rows = findAll('sidebarChatRow', ['[data-sidebar="sidebar"] a[href*="/c/"]', 'aside a[href*="/c/"]']);
+    rows.forEach(function (row) {
+      var host = row;
+      if (row.tagName === 'A' && row.parentElement && row.parentElement !== sidebar) host = row.parentElement;
+      if (!host || host.querySelector('.arena-row-menu')) return;
+      var path = pathOf(row.getAttribute('href') || '');
+      if (!path) return;
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'arena-row-menu';
+      button.setAttribute('aria-label', DOTS_LABEL);
+      button.setAttribute('data-arena-role', 'row-menu');
+      button.textContent = '\u22EF';
+      button.style.cssText =
+        'position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;' +
+        'background:transparent;color:inherit;opacity:.55;font-size:18px;line-height:1;' +
+        'padding:6px;border-radius:9999px;cursor:pointer;z-index:2;';
+      button.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        openRowActions(path, row);
+      }, true);
+      host.appendChild(button);
     });
-    var anchor = secondary[secondary.length - 1];
-    if (anchor && anchor.parentElement === list && toggle.parentElement !== list) {
-      list.insertBefore(toggle, anchor.nextSibling);
-    } else if (!toggle.parentElement) {
-      list.appendChild(toggle);
+  }
+
+  /**
+   * Меню действий с чатом. Если сайт отдал своё меню — работаем с ним (там живут
+   * «Переименовать» и «Удалить»); если нет — показываем своё с закреплением.
+   */
+  function openRowActions(path, row) {
+    var siteButton = chatRowMenuButton(row);
+    if (siteButton) {
+      click(siteButton);
+      waitForMenu(function (scope) {
+        decorateChatMenu();
+        if (!menuItem('renameItem', ['rename', 'rename chat', 'переименовать'])) {
+          addOwnMenuItem(scope, path);
+        }
+      });
+      return true;
     }
+    showOwnMenu(path);
+    return true;
+  }
+
+  /** Своё меню: только те действия, которые приложение умеет само. */
+  function showOwnMenu(path) {
+    document.querySelectorAll('.arena-own-menu').forEach(function (node) { node.remove(); });
+    var menuBox = document.createElement('div');
+    menuBox.className = 'arena-own-menu';
+    menuBox.setAttribute('role', 'menu');
+    menuBox.style.cssText =
+      'position:fixed;z-index:2147483000;min-width:200px;padding:6px;border-radius:14px;' +
+      'background:#2a2a2e;color:#e8eaed;box-shadow:0 10px 30px rgba(0,0,0,.5);' +
+      'font:14px system-ui,sans-serif;';
+    var anchor = (row || {}).getBoundingClientRect ? row.getBoundingClientRect() : null;
+    if (anchor) {
+      menuBox.style.top = Math.min(anchor.bottom + 4, window.innerHeight - 120) + 'px';
+      menuBox.style.right = '12px';
+    } else {
+      menuBox.style.top = '120px';
+      menuBox.style.right = '12px';
+    }
+    var title = chatTitleFor(path);
+    addOwnItem(menuBox, 'Закрепить чат', function () {
+      togglePin(path, title);
+      closeOwnMenu();
+    });
+    var copy = document.createElement('a');
+    copy.href = path;
+    copy.textContent = 'Открыть чат';
+    copy.style.cssText = 'display:block;padding:10px 12px;border-radius:10px;color:inherit;text-decoration:none;';
+    menuBox.appendChild(copy);
+    document.body.appendChild(menuBox);
+    setTimeout(function () {
+      document.addEventListener('click', closeOwnMenu, { once: true, capture: true });
+    }, 0);
+  }
+
+  function addOwnItem(box, text, action) {
+    var item = document.createElement('button');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    item.textContent = text;
+    item.style.cssText =
+      'display:block;width:100%;text-align:left;padding:10px 12px;border:0;border-radius:10px;' +
+      'background:transparent;color:inherit;font:inherit;cursor:pointer;';
+    item.addEventListener('click', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      action();
+    }, true);
+    box.appendChild(item);
+  }
+
+  /** В чужое меню добавляем закрепление, если сайт не дал ничего полезного. */
+  function addOwnMenuItem(scope, path) {
+    if (scope.querySelector('[data-arena-role="pin"], [data-arena-role="unpin"]')) return;
+    var item = document.createElement('button');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    item.setAttribute('data-arena-role', 'pin');
+    item.textContent = 'Закрепить чат';
+    item.style.cssText = 'display:block;width:100%;text-align:left;padding:10px 12px;border:0;' +
+      'background:transparent;color:inherit;font:inherit;cursor:pointer;';
+    item.addEventListener('click', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      togglePin(path, chatTitleFor(path));
+      closeMenu();
+    }, true);
+    scope.insertBefore(item, scope.firstChild);
+  }
+
+  function closeOwnMenu() {
+    document.querySelectorAll('.arena-own-menu').forEach(function (node) { node.remove(); });
+  }
+
+  /** Название чата по пути: из списка сайта, иначе из заголовка страницы. */
+  function chatTitleFor(path) {
+    var rows = findAll('sidebarChatRow', ['[data-sidebar="sidebar"] a[href*="/c/"]', 'aside a[href*="/c/"]']);
+    for (var i = 0; i < rows.length; i++) {
+      if (pathOf(rows[i].getAttribute('href') || '') === pathOf(path)) {
+        return norm(rows[i].textContent).replace(/…$/, '').trim() || chatTitleNow();
+      }
+    }
+    return chatTitleNow();
   }
 
   // ---------- Наблюдатель ----------
 
   function run() {
     try {
-      ensureMoreStyle();
+      ensurePanelStyle();
       markSecondary();
+      renderPinned(sidebarList());
+      decorateChatRows();
       decorateChatMenu();
     } catch (error) {
       /* сайт важнее наших правок */

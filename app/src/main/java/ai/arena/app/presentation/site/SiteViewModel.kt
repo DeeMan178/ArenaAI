@@ -220,9 +220,18 @@ class SiteViewModel(
     /** Отдаём странице пути закреплённых: по ним подписывается пункт меню. */
     private fun pushPinnedToPage(chats: List<PinnedSiteChat>) {
         val view = webView ?: return
-        val paths = JSONArray().apply { chats.forEach { put(it.key) } }
+        // Передаём путь и название: секцию в панели сайта рисует скрипт, ему нужно имя.
+        val items = JSONArray().apply {
+            chats.forEach { chat ->
+                put(
+                    JSONObject()
+                        .put("path", chat.key)
+                        .put("title", chat.title.ifBlank { chat.id }),
+                )
+            }
+        }
         view.evaluateJavascript(
-            "window.__arenaSetPinned && window.__arenaSetPinned(${JSONObject.quote(paths.toString())});",
+            "window.__arenaSetPinned && window.__arenaSetPinned(${JSONObject.quote(items.toString())});",
             null,
         )
     }
@@ -841,6 +850,7 @@ class SiteViewModel(
                     onScrollState = ::setScrollState,
                 ).also { androidBridge = it }
             view.addJavascriptInterface(bridge, BRIDGE_NAME)
+            attachPinListener(view)
         } else {
             view.removeJavascriptInterface(BRIDGE_NAME)
         }
@@ -904,7 +914,29 @@ class SiteViewModel(
         launchSafely {
             pinnedRepository.toggle(chat)
             val nowPinned = _ui.value.pinnedChats.any { it.key == chat.key }
+            recordDiagnostic("pin", "сохранено: ${chat.key}, закреплён=$nowPinned")
             notify(if (nowPinned) "Чат откреплён" else "Чат закреплён")
+        }
+    }
+
+    /**
+     * Второй канал закрепления: событие `arena-pin` из страницы.
+     *
+     * Мост WebView иногда не находит метод (обновление поверх старой сборки), и тогда
+     * нажатие терялось молча. Событие ловит тот же обработчик, поэтому закрепление
+     * срабатывает хотя бы по одному из двух путей.
+     */
+    private fun attachPinListener(view: WebView) {
+        runCatching {
+            view.evaluateJavascript(
+                "(function(){if(window.__arenaPinBridge)return;window.__arenaPinBridge=1;" +
+                    "document.addEventListener('arena-pin',function(e){" +
+                    "try{var d=e.detail||{};" +
+                    "window.ArenaAndroid&&window.ArenaAndroid.togglePin" +
+                    "(d.path||'','https://arena.ai'+(d.path||''),d.title||'',String(Date.now()));" +
+                    "}catch(err){}},false);})();",
+                null,
+            )
         }
     }
 
@@ -1329,6 +1361,8 @@ class SiteViewModel(
          */
         @JavascriptInterface
         fun togglePin(path: String, url: String, title: String, pinnedAt: String) {
+            // Пишем в журнал: без этого сбой закрепления неотличим от «кнопка не нажалась».
+            onDiagnostic("pin", "запрос: $path «$title»")
             onTogglePin(path, url, title, pinnedAt.toLongOrNull() ?: System.currentTimeMillis())
         }
 
