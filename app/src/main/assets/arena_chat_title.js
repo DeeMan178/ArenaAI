@@ -6,6 +6,47 @@
   window.__arenaNativeChatTitle = true;
 
   var STYLE_ID = 'arena-native-chat-header';
+
+  // ---------- Селекторы сайта ----------
+  // Разметка сайта меняется: все точки поиска описаны в arena_selectors.js.
+  // Здесь только доступ к конфигу, с запасными списками на случай его отсутствия.
+  var SEL = window.ArenaSelectors || null;
+
+  function selCss(key, fallback) {
+    if (SEL && typeof SEL.css === 'function') {
+      var list = SEL.css(key, fallback);
+      if (list && list.length) return list.join(', ');
+    }
+    return (fallback || []).join(', ');
+  }
+
+  function selQuery(scope, key, fallback) {
+    var selector = selCss(key, fallback);
+    if (!selector) return null;
+    try {
+      return (scope || document).querySelector(selector);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function selLabels(key, fallback) {
+    if (SEL && typeof SEL.labels === 'function') {
+      var list = SEL.labels(key, fallback);
+      if (list && list.length) return list;
+    }
+    return (fallback || []).map(function (item) { return String(item).toLowerCase(); });
+  }
+
+  function selFind(key, fallback) {
+    if (SEL && typeof SEL.find === 'function') return SEL.find(key);
+    return selQuery(document, key, fallback);
+  }
+
+  /** Шапка сайта: блок, в котором сайт показывает название открытого чата. */
+  function siteHeader() {
+    return selQuery(document, 'header', ['div.grid.min-h-14']);
+  }
   var currentHeader = null;
   var headerObserver = null;
   var rootObserver = null;
@@ -19,7 +60,8 @@
     if (!parent) return;
     var style = document.createElement('style');
     style.id = STYLE_ID;
-    style.textContent = 'div.grid.min-h-14 { display: none !important; }';
+    // Шапку сайта прячем, но из DOM не убираем: в ней живёт название чата и меню.
+    style.textContent = selCss('header', ['div.grid.min-h-14']) + ' { display: none !important; }';
     parent.appendChild(style);
   }
 
@@ -47,8 +89,10 @@
   function findTitleCandidate(header) {
     if (!header) return null;
 
-    var selector = '[data-chat-title], [data-perf-target*="title"], h1, h2, h3, [role="heading"], ' +
-      '[class*="title"], [class*="truncate"], span, p, button, a, div';
+    var selector = selCss('titleCandidates', [
+      '[data-chat-title]', '[data-perf-target*="title"]', 'h1', 'h2', 'h3', '[role="heading"]',
+      '[class*="title"]', '[class*="truncate"]', 'span', 'p', 'button', 'a', 'div'
+    ]);
     var elements = header.querySelectorAll(selector);
     var candidates = [];
 
@@ -79,8 +123,14 @@
   }
 
   function titleFromHeader() {
-    var candidate = findTitleCandidate(document.querySelector('div.grid.min-h-14'));
+    var candidate = findTitleCandidate(siteHeader());
     return candidate ? candidate.text : '';
+  }
+
+  /** Заголовок со страницы, когда шапки нет: крупный заголовок чата. */
+  function titleFromPage() {
+    var heading = selQuery(document, 'titleHeading', ['#chat-area h1', 'main h1', '[data-chat-title]']);
+    return normalize(heading ? heading.textContent : '');
   }
 
   function workspaceControl(header) {
@@ -122,8 +172,11 @@
   }
 
   function findWorkspaceControl() {
-    var header = document.querySelector('div.grid.min-h-14');
-    return workspaceControl(header) || workspaceControl(document);
+    var direct = selFind('workspaceControl', [
+      '[data-perf-target*="workspace"]', 'button[aria-label*="workspace" i]'
+    ]);
+    if (direct) return direct;
+    return workspaceControl(siteHeader()) || workspaceControl(document);
   }
 
   function isAgentPage() {
@@ -132,7 +185,7 @@
   }
 
   function openRename() {
-    var candidate = findTitleCandidate(document.querySelector('div.grid.min-h-14'));
+    var candidate = findTitleCandidate(siteHeader());
     if (!candidate) return false;
     var target = candidate.element.closest('button, [role="button"], a, [tabindex]') || candidate.element;
     if (typeof target.click !== 'function') return false;
@@ -144,13 +197,17 @@
    * Удаление текущего чата: на Arena это пункт в меню названия. Открываем то же меню,
    * что и при переименовании, и ищем в нём пункт удаления.
    */
+  function openMenu() {
+    return selFind('menu', ['[role="menu"]', '[data-radix-menu-content]']);
+  }
+
   function deleteChat() {
-    var menu = document.querySelector('[role="menu"]');
+    var menu = openMenu();
     if (menu && clickDeleteItem(menu)) return true;
     if (!openRename()) return false;
     var started = Date.now();
     var wait = function () {
-      var opened = document.querySelector('[role="menu"]');
+      var opened = openMenu();
       if (opened && clickDeleteItem(opened)) return;
       if (Date.now() - started < 1500) return setTimeout(wait, 120);
     };
@@ -158,15 +215,26 @@
     return true;
   }
 
+  /** Пункт меню по подписям из конфига: точный текст, aria-label или title. */
   function clickDeleteItem(scope) {
-    var pattern = /^(delete|delete chat|удалить|удалить чат)$/i;
-    var items = scope.querySelectorAll('[role="menuitem"], button, li, div');
+    var labels = selLabels('deleteItem', ['delete', 'delete chat', 'удалить', 'удалить чат']);
+    var items = [];
+    try {
+      items = scope.querySelectorAll(selCss('menuItems', ['[role="menuitem"]', 'button', 'li']));
+    } catch (error) {
+      items = scope.querySelectorAll('[role="menuitem"], button, li');
+    }
     for (var i = 0; i < items.length; i++) {
-      var text = (items[i].textContent || '').replace(/\s+/g, ' ').trim();
-      if (pattern.test(text)) {
-        if (typeof items[i].click === 'function') {
-          items[i].click();
-          return true;
+      var item = items[i];
+      var text = (item.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      var label = (item.getAttribute && (item.getAttribute('aria-label') || item.getAttribute('title')) || '')
+        .trim().toLowerCase();
+      for (var l = 0; l < labels.length; l++) {
+        if (text === labels[l] || label === labels[l]) {
+          if (typeof item.click === 'function') {
+            item.click();
+            return true;
+          }
         }
       }
     }
@@ -186,11 +254,31 @@
     deleteChat: deleteChat
   };
 
+  /**
+   * Название открытого чата прямо сейчас — без ожидания наблюдателя.
+   * Приложение спрашивает его при каждом переходе между чатами.
+   */
+  function currentTitle() {
+    var fromHeader = titleFromHeader();
+    if (fromHeader) return fromHeader;
+    var fromPage = titleFromPage();
+    if (fromPage) return fromPage;
+    return normalize(document.title);
+  }
+
+  window.__arenaChatTitleNow = function () {
+    try {
+      return currentTitle();
+    } catch (error) {
+      return '';
+    }
+  };
+
   function readTitle() {
     hideDuplicateHeader();
     var bridge = window.ArenaAndroid;
     if (bridge && typeof bridge.setWorkspaceAvailable === 'function') {
-      var header = document.querySelector('div.grid.min-h-14');
+      var header = siteHeader();
       var workspaceAvailable = !!workspaceControl(header) || isAgentPage();
       if (workspaceAvailable !== lastWorkspaceAvailable) {
         lastWorkspaceAvailable = workspaceAvailable;
@@ -198,7 +286,7 @@
       }
     }
 
-    var title = normalize(titleFromHeader() || document.title);
+    var title = currentTitle();
     if (title === lastTitle) return;
     if (!bridge || typeof bridge.setChatTitle !== 'function') return;
     lastTitle = title;
@@ -217,7 +305,7 @@
   }
 
   function observeHeader() {
-    var nextHeader = document.querySelector('div.grid.min-h-14');
+    var nextHeader = siteHeader();
     if (nextHeader === currentHeader) return;
 
     if (headerObserver) headerObserver.disconnect();

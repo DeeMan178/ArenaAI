@@ -136,6 +136,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private var translatorScript: String? = null
     private var skinScript: String? = null
     private var chatTitleScript: String? = null
+    /** Единый конфиг селекторов сайта: выполняется раньше остальных скриптов. */
+    private var selectorsScript: String? = null
     private var startScript: ScriptHandler? = null
     private var bridgeAttached = false
     private var androidBridge: ArenaAndroidBridge? = null
@@ -874,28 +876,56 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             return
         }
         _diagnostics.value = "Собираю сведения…"
-        // Второй отчёт — навигация: сколько сообщений нашлось и куда можно листать.
-        view.evaluateJavascript("window.__arenaScrollInfo ? window.__arenaScrollInfo() : ''") { scrollRaw ->
-            val scrollInfo = decodeJsString(scrollRaw)
-            view.evaluateJavascript(INFO_JS) { result ->
-                val info = decodeJsString(result)
-                _diagnostics.value = buildString {
-                    append(info.ifBlank { "Скрипт оформления не ответил." })
-                    if (scrollInfo.isNotBlank()) {
-                        append("\n\nНавигация: ").append(scrollInfo)
-                            .append("\nСтрелки: вниз=").append(_ui.value.canScrollDown)
-                            .append(", вверх=").append(_ui.value.canScrollUp)
-                    }
-                    append("\n\nВерсия Android: ").append(Build.VERSION.RELEASE)
-                    append(", WebView: ").append(webViewVersion(view))
-                    append("\nАдрес: ").append(_ui.value.url)
-                    val log = synchronized(diagnosticsLog) { diagnosticsLog.toString() }
-                    if (log.isNotBlank()) {
-                        append("\n\nЖурнал:\n").append(log.trim().lines().takeLast(12).joinToString("\n"))
+        // Селекторы спрашиваем первыми: это самый быстрый способ увидеть, что исчезло
+        // после обновления вёрстки сайта.
+        view.evaluateJavascript(SELECTORS_JS) { selectorsRaw ->
+            val selectorsInfo = describeSelectors(decodeJsString(selectorsRaw))
+            // Второй отчёт — навигация: сколько сообщений нашлось и куда можно листать.
+            view.evaluateJavascript("window.__arenaScrollInfo ? window.__arenaScrollInfo() : ''") { scrollRaw ->
+                val scrollInfo = decodeJsString(scrollRaw)
+                view.evaluateJavascript(INFO_JS) { result ->
+                    val info = decodeJsString(result)
+                    _diagnostics.value = buildString {
+                        append(info.ifBlank { "Скрипт оформления не ответил." })
+                        if (selectorsInfo.isNotBlank()) {
+                            append("\n\nСелекторы сайта: ").append(selectorsInfo)
+                        }
+                        if (scrollInfo.isNotBlank()) {
+                            append("\n\nНавигация: ").append(scrollInfo)
+                                .append("\nСтрелки: вниз=").append(_ui.value.canScrollDown)
+                                .append(", вверх=").append(_ui.value.canScrollUp)
+                        }
+                        append("\n\nВерсия Android: ").append(Build.VERSION.RELEASE)
+                        append(", WebView: ").append(webViewVersion(view))
+                        append("\nАдрес: ").append(_ui.value.url)
+                        val log = synchronized(diagnosticsLog) { diagnosticsLog.toString() }
+                        if (log.isNotBlank()) {
+                            append("\n\nЖурнал:\n").append(log.trim().lines().takeLast(12).joinToString("\n"))
+                        }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Отчёт по конфигу селекторов простыми словами: «найдено 40 из 43, не найдены: …».
+     * Пустая строка — конфиг ещё не загрузился или страница его не видит.
+     */
+    private fun describeSelectors(raw: String): String {
+        if (raw.isBlank()) return ""
+        return runCatching {
+            val report = JSONObject(raw)
+            val total = report.optInt("total")
+            val missing = report.optJSONArray("missing")
+            val lost = buildList {
+                if (missing != null) {
+                    for (index in 0 until missing.length()) add(missing.optString(index))
+                }
+            }
+            if (lost.isEmpty()) "все $total точек найдены"
+            else "найдено ${total - lost.size} из $total, не найдены: ${lost.joinToString(", ")}"
+        }.getOrDefault("")
     }
 
     fun copyDiagnosticsToClipboard() {
@@ -920,6 +950,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private fun translatorSource(view: WebView): String =
         translatorScript ?: SiteTranslator.script(view.context.assets).also { translatorScript = it }
 
+    /** Конфиг селекторов сайта (`arena_selectors.js`): при обновлении вёрстки правится только он. */
+    private fun selectorsSource(view: WebView): String =
+        selectorsScript ?: view.context.assets.open(SELECTORS_ASSET).bufferedReader().use { it.readText() }
+            .also { selectorsScript = it }
+
     private fun skinSource(view: WebView): String =
         skinScript ?: SiteSkin.script(view.context.assets).also { skinScript = it }
 
@@ -938,6 +973,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         startScript = null
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         val parts = buildList {
+            // Конфиг селекторов нужен и скину, и скрипту шапки, и мосту меню — он идёт первым.
+            add(selectorsSource(view))
             if (skinEnabled) add(skinSource(view))
             if (translateEnabled) add(translatorSource(view))
         }
@@ -952,6 +989,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     }
 
     private fun injectScripts(view: WebView) {
+        // Конфиг селекторов не зависит от оформления: без него не работают шапка и меню.
+        view.evaluateJavascript(selectorsSource(view), null)
         if (skinEnabled) view.evaluateJavascript(skinSource(view), null)
         injectTranslator(view)
         view.evaluateJavascript(chatTitleSource(view), null)
@@ -1166,6 +1205,9 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private companion object {
         const val BRIDGE_NAME = "ArenaAndroid"
 
+        /** Единый конфиг селекторов сайта. */
+        const val SELECTORS_ASSET = "arena_selectors.js"
+
         /** Страницы, на которых выполняются скрипты оформления и перевода. */
         val ARENA_ORIGIN_RULES = setOf("https://arena.ai", "https://*.arena.ai")
 
@@ -1206,13 +1248,17 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         val OPEN_SIDEBAR_JS = """
             (function () {
               try {
-                var button = document.querySelector(
-                  '[data-perf-target="sidebar_toggle"], button[aria-label="Open sidebar"], [data-sidebar="trigger"]'
-                );
+                var find = (window.ArenaSelectors && window.ArenaSelectors.find) || function () { return null; };
+                var button = find('sidebarToggle');
+                if (!button) {
+                  button = document.querySelector(
+                    '[data-perf-target="sidebar_toggle"], button[aria-label="Open sidebar"], [data-sidebar="trigger"]'
+                  );
+                }
                 if (!button) return false;
                 button.click();
                 setTimeout(function () {
-                  var panel = document.querySelector('[data-sidebar="sidebar"]');
+                  var panel = find('sidebar') || document.querySelector('[data-sidebar="sidebar"]');
                   var box = panel && panel.getBoundingClientRect();
                   if ((!box || box.height < 120) && window.ArenaAndroid && window.ArenaAndroid.report) {
                     window.ArenaAndroid.report('sidebar', 'меню сайта не открылось');
@@ -1224,6 +1270,10 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
               }
             })();
         """
+
+        /** Отчёт по конфигу селекторов: какие точки сайта нашлись, а какие исчезли после редизайна. */
+        val SELECTORS_JS =
+            "(function(){try{return window.__arenaSelectorsReport?window.__arenaSelectorsReport():'';}catch(e){return '';}})()"
 
         /** Сведения из страницы для «Проверки сайта». */
         val INFO_JS = """

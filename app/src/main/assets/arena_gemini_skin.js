@@ -26,6 +26,83 @@
     }
   }
 
+  // ---------- Селекторы сайта ----------
+  //
+  // Все точки соприкосновения с разметкой сайта описаны в arena_selectors.js.
+  // Здесь только доступ к ним: если конфиг почему-то не загрузился, работают
+  // запасные списки, переданные вторым аргументом; иначе скин продолжает жить.
+
+  var SEL = window.ArenaSelectors || null;
+
+  function selCss(key, fallback) {
+    if (SEL && typeof SEL.css === 'function') {
+      var list = SEL.css(key, fallback);
+      if (list && list.length) return list;
+    }
+    return fallback || [];
+  }
+
+  function selLabels(key, fallback) {
+    if (SEL && typeof SEL.labels === 'function') {
+      var list = SEL.labels(key, fallback);
+      if (list && list.length) return list;
+    }
+    return (fallback || []).map(function (item) { return String(item).toLowerCase(); });
+  }
+
+  function selFind(key, fallback) {
+    if (SEL && typeof SEL.find === 'function') return SEL.find(key);
+    for (var i = 0; i < (fallback || []).length; i++) {
+      var node = document.querySelector(fallback[i]);
+      if (node) return node;
+    }
+    return null;
+  }
+
+  function selQueryAll(root, list) {
+    var out = [];
+    (list || []).forEach(function (selector) {
+      var nodes;
+      try {
+        nodes = (root || document).querySelectorAll(selector);
+      } catch (error) {
+        return;
+      }
+      for (var i = 0; i < nodes.length; i++) {
+        if (out.indexOf(nodes[i]) < 0) out.push(nodes[i]);
+      }
+    });
+    return out;
+  }
+
+  /** Ближайший предок, подходящий под признаки ключа конфига. */
+  function selClosest(node, key, fallback) {
+    if (!node || !node.closest) return null;
+    var selector = null;
+    if (SEL && typeof SEL.closestList === 'function') selector = SEL.closestList(key, fallback);
+    if (!selector) selector = (fallback || []).join(', ');
+    if (!selector) return null;
+    try {
+      return node.closest(selector);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /** Подпись элемента похожа на одну из подписей ключа (для кнопок без точного текста). */
+  function labelMatches(node, labels) {
+    var raw = [
+      node.getAttribute('aria-label'),
+      node.getAttribute('title'),
+      node.textContent
+    ].join(' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!raw) return false;
+    for (var i = 0; i < labels.length; i++) {
+      if (raw.indexOf(labels[i]) >= 0) return true;
+    }
+    return false;
+  }
+
   // ---------- Подключение стилей ----------
 
   function addStyle() {
@@ -71,8 +148,16 @@
 
   /** «Пузырь» сообщения пользователя: сам элемент или вложенный абзац с фоном. */
   function findBubble(el) {
-    if (el.matches('p, .max-w-prose, .w-fit')) return hasBackground(el) ? el : null;
-    var direct = el.querySelector('p.max-w-prose, p.bg-surface-raised, .max-w-prose, .w-fit');
+    var bubbleSelectors = selCss('userBubble', ['p.max-w-prose', 'p.bg-surface-raised', '.max-w-prose', '.w-fit']);
+    try {
+      if (el.matches(bubbleSelectors.join(', '))) return hasBackground(el) ? el : null;
+    } catch (error) {
+      /* несовпадение селектора не должно ломать оформление */
+    }
+    var direct = null;
+    for (var b = 0; b < bubbleSelectors.length && !direct; b++) {
+      direct = el.querySelector(bubbleSelectors[b]);
+    }
     if (direct && hasBackground(direct)) return direct;
     var paragraphs = el.querySelectorAll('p');
     for (var i = 0; i < paragraphs.length; i++) {
@@ -102,24 +187,26 @@
     if (!root.classList.contains('dark')) root.classList.add('dark');
     if (!addStyle()) return;
 
-    // Кнопки входа в шапке и в боковой панели.
-    var scopes = root.querySelectorAll('.grid.min-h-14, [data-sidebar="sidebar"]');
+    // Кнопки входа в шапке и в боковой панели: области и подписи — из конфига селекторов.
+    var loginLabels = selLabels('loginButtons', ['log in', 'sign in', 'sign up', 'войти', 'регистрация']);
+    var scopes = selQueryAll(root, selCss('chromeScopes', ['.grid.min-h-14', '[data-sidebar="sidebar"]']));
     for (var s = 0; s < scopes.length; s++) {
       var buttons = scopes[s].querySelectorAll('button');
       for (var i = 0; i < buttons.length; i++) {
         var text = (buttons[i].textContent || '').replace(/\s+/g, ' ').trim();
+        if (!text || !labelMatches(buttons[i], loginLabels)) continue;
         if (LOGIN.test(text)) setRole(buttons[i], 'login');
         else if (SIGNUP.test(text)) setRole(buttons[i], 'signup');
       }
     }
 
-    var form = root.querySelector('form.relative.w-full');
+    var form = selFind('inputForm', ['form.relative.w-full']);
     if (form) {
       markModelButton(form);
       watchModelButton(form);
     }
 
-    var messages = root.querySelectorAll('[data-evaluation-user-message]');
+    var messages = selQueryAll(root, selCss('userMessage', ['[data-evaluation-user-message]']));
     for (var j = 0; j < messages.length; j++) {
       var message = messages[j];
       if (seen) {
@@ -146,9 +233,9 @@
 
   /** Лист выбора модели: на телефоне это нижняя панель (Vaul), на десктопе — поппер Radix. */
   function modelSheet() {
-    var sheet = document.querySelector('[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"]');
+    var sheet = selFind('modelSheet', ['[data-radix-popper-content-wrapper]', '[role="listbox"]', '[role="menu"]']);
     if (sheet) return sheet;
-    var drawers = document.querySelectorAll('[data-vaul-drawer], [role="dialog"]');
+    var drawers = selQueryAll(document, selCss('drawers', ['[data-vaul-drawer]', '[role="dialog"]']));
     for (var i = drawers.length - 1; i >= 0; i--) {
       var box = drawers[i].getBoundingClientRect();
       if (box.height < 180) continue;
@@ -176,7 +263,7 @@
       if (inputs[i].value) search += inputs[i].value.slice(0, 40) + ' ';
     }
     var text = (sheet.innerText || '').replace(/\s+/g, ' ');
-    var rows = sheet.querySelectorAll('[role="option"], li, a[href*="model"], button[data-model]').length;
+    var rows = selQueryAll(sheet, selCss('modelRows', ['[role="option"]', 'li', 'a[href*="model"]', 'button[data-model]'])).length;
     var empty = /no models found|модели не найдены|ничего не найдено/i.test(text);
     return { rows: rows, empty: empty, search: search, text: text.slice(0, 160) };
   }
@@ -212,14 +299,14 @@
   window.__arenaGeminiSkinInfo = function () {
     try {
       var model = document.querySelector('[data-arena-role="model"]');
-      var controls = document.querySelectorAll('#chat-area button, #chat-area [role="combobox"]');
+      var controls = selQueryAll(document, selCss('chatControls', ['#chat-area button', '#chat-area [role="combobox"]']));
       var none = 0;
       for (var i = 0; i < controls.length; i++) {
         if (getComputedStyle(controls[i]).touchAction === 'none') none++;
       }
       var sheet = modelSheet();
       var rows = sheet ? modelRows() : null;
-      var drawers = document.querySelectorAll('[data-vaul-drawer], [role="dialog"]').length;
+      var drawers = selQueryAll(document, selCss('drawers', ['[data-vaul-drawer]', '[role="dialog"]'])).length;
       return [
         'Скин: ' + (document.getElementById(STYLE_ID) ? 'да' : 'нет'),
         'Перевод: ' + (window.__arenaRuTranslator ? 'да' : 'нет'),
@@ -282,12 +369,13 @@
   function inChat(target) {
     if (!target || target.nodeType !== 1 || !target.closest) return false;
     if (!target.closest('#chat-area')) return false;
-    if (target.closest('[contenteditable="true"], input, textarea, select, [role="dialog"], [data-radix-popper-content-wrapper], [data-vaul-drawer], [data-vaul-handle]')) {
+    // Всплывающие слои сайта (диалоги, попперы, нижние панели) — не наша зона.
+    if (selClosest(target, 'overlayScopes', ['[role="dialog"]', '[data-radix-popper-content-wrapper]', '[data-vaul-drawer]'])) {
       return false;
     }
     // Поле ввода со всеми кнопками («Модель», «+», режим, «Отправить») и любые выпадающие
     // списки: их нажатия принадлежат сайту, сторож такие жесты не глушит.
-    if (target.closest('form, [role="combobox"], [role="listbox"], [role="option"], [aria-haspopup]')) {
+    if (selClosest(target, 'inputScopes', ['form', '[contenteditable="true"]', 'input', '[role="combobox"]'])) {
       return false;
     }
     for (var el = target, depth = 0; el && depth < 12; el = el.parentElement, depth++) {
@@ -410,7 +498,7 @@
    * остаётся геометрия. Один и тот же список используют и подъём, и диагностика,
    * поэтому «turns» в отчёте всегда совпадает с тем, по чему прыгает стрелка.
    */
-  var TURN_SELECTORS = [
+  var TURN_SELECTORS = selCss('turnSelectors', [
     '[data-turn]',
     '[data-message-id]',
     '[data-message-author-role]',
@@ -420,7 +508,7 @@
     '[data-testid*="message"]',
     'article',
     '[class*="message"]'
-  ];
+  ]);
 
   /** Сколько всего прокрутки в элементе. */
   function scrollableBox(el) {
@@ -438,7 +526,7 @@
   function chatScroller() {
     var best = null;
     var bestScore = 0;
-    var areas = document.querySelectorAll('main, #chat-area, [role="main"], [class*="scroll"], [class*="chat"]');
+    var areas = selQueryAll(document, selCss('scrollerAreas', ['main', '#chat-area', '[role="main"]', '[class*="scroll"]', '[class*="chat"]']));
     for (var i = 0; i < areas.length; i++) {
       var el = areas[i];
       if (!scrollableBox(el)) continue;
@@ -540,7 +628,7 @@
     // 3. Запасной путь: одинаковые по масштабу крупные блоки.
     var best = [];
     var bestMedian = 0;
-    var all = box.querySelectorAll('div, section');
+    var all = selQueryAll(box, selCss('turnBlocks', ['div', 'section']));
     for (var a = 0; a < all.length; a++) {
       var kids = all[a].children;
       if (!kids || kids.length < 2 || kids.length > 400) continue;
@@ -576,7 +664,7 @@
   function conversationListing(box) {
     var best = null;
     var bestScore = 0;
-    var containers = box.querySelectorAll('div, main, section');
+    var containers = selQueryAll(box, selCss('turnContainers', ['div', 'main', 'section']));
     for (var i = 0; i < containers.length; i++) {
       var kids = containers[i].children;
       if (!kids || kids.length < 2 || kids.length > 400) continue;
@@ -704,17 +792,15 @@
   var STOP_TEXT = /^(stop|stop generation|остановить|остановить генерацию|стоп)$/i;
 
   function stopButton() {
-    var buttons = document.querySelectorAll(
-      '#chat-area button, main button, form button, [data-testid*="stop"]'
-    );
+    var buttons = selQueryAll(document, selCss('stopScope', [
+      '#chat-area button', 'main button', 'form button', '[data-testid*="stop"]'
+    ]));
+    var labels = selLabels('stopLabels', ['stop', 'stop generation', 'остановить', 'стоп']);
     for (var i = 0; i < buttons.length; i++) {
       var text = (buttons[i].textContent || '').replace(/\s+/g, ' ').trim();
-      if (!text || text.length > 40) continue;
-      if (STOP_TEXT.test(text)) return buttons[i];
-      var label = buttons[i].getAttribute('aria-label') || '';
-      if (label && STOP_TEXT.test(label.trim())) return buttons[i];
-      var title = buttons[i].getAttribute('title') || '';
-      if (title && STOP_TEXT.test(title.trim())) return buttons[i];
+      if (text && text.length <= 40 && STOP_TEXT.test(text)) return buttons[i];
+      // Подпись из конфига: покрывает aria-label/title, в том числе с суффиксом.
+      if (labelMatches(buttons[i], labels)) return buttons[i];
     }
     return null;
   }
@@ -722,12 +808,18 @@
   /** Прячем липкую кнопку «вниз» сайта, пока экран едет к началу ответа. */
   function setAutoScrolling(on) {
     try {
-      var buttons = document.querySelectorAll('#chat-area button, main button');
+      var buttons = selQueryAll(document, selCss('bottomScope', ['#chat-area button', 'main button']));
+      var labels = selLabels('scrollToBottomLabels', ['scroll to bottom', 'прокрутить вниз']);
       for (var i = 0; i < buttons.length; i++) {
-        var label = (buttons[i].getAttribute('aria-label') || '').toLowerCase();
-        if (label.indexOf('scroll to bottom') >= 0 || label.indexOf('прокрутить вниз') >= 0) {
-          buttons[i].style.visibility = on ? 'hidden' : '';
+        var label = [
+          buttons[i].getAttribute('aria-label') || '',
+          buttons[i].getAttribute('title') || ''
+        ].join(' ').toLowerCase();
+        var match = false;
+        for (var l = 0; l < labels.length; l++) {
+          if (label.indexOf(labels[l]) >= 0) { match = true; break; }
         }
+        if (match) buttons[i].style.visibility = on ? 'hidden' : '';
       }
     } catch (error) {
       /* оформление сайта важнее */
@@ -779,7 +871,7 @@
   function readTitle() {
     var raw = (document.title || '').replace(new RegExp('\\s*[|·—–-]\\s*Arena.*$', 'i'), '').trim();
     if (!raw) {
-      var heading = document.querySelector('#chat-area h1, main h1, [data-chat-title]');
+      var heading = selFind('titleHeading', ['#chat-area h1', 'main h1', '[data-chat-title]']);
       raw = heading ? (heading.textContent || '').trim() : '';
     }
     if (raw && raw !== titleKnown) {
@@ -932,7 +1024,7 @@
       var title = titleKnown || '';
       var chats = [];
       var seen = {};
-      var links = document.querySelectorAll('[data-sidebar="sidebar"] a[href], aside a[href]');
+      var links = selQueryAll(document, selCss('chatLinks', ['[data-sidebar="sidebar"] a[href]', 'aside a[href]']));
       for (var i = 0; i < links.length && chats.length < 30; i++) {
         var href = links[i].getAttribute('href') || '';
         var text = (links[i].textContent || '').replace(/\s+/g, ' ').trim();
