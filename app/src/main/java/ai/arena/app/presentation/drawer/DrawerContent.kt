@@ -2,12 +2,10 @@ package ai.arena.app.presentation.drawer
 
 import ai.arena.app.domain.model.Chat
 import ai.arena.app.domain.model.Notebook
-import ai.arena.app.domain.model.PinnedSiteChat
 import ai.arena.app.presentation.components.ArenaTextField
 import ai.arena.app.presentation.components.SectionTitle
 import ai.arena.app.presentation.components.UserAvatar
 import ai.arena.app.presentation.navigation.Routes
-import ai.arena.app.presentation.site.PinnedChatsSection
 import ai.arena.app.presentation.site.SiteRoutes
 import ai.arena.app.presentation.theme.AccentBlue
 import ai.arena.app.presentation.theme.DividerDark
@@ -105,10 +103,6 @@ fun DrawerContent(
     onOpenSiteRoute: (String) -> Unit = {},
     onReloadSite: () -> Unit = {},
     onLogoutSite: () -> Unit = {},
-    /** Закреплённые чаты сайта: локальный список приложения, показывается отдельной секцией. */
-    pinnedChats: List<PinnedSiteChat> = emptyList(),
-    onOpenPinned: (PinnedSiteChat) -> Unit = {},
-    onUnpin: (String) -> Unit = {},
 ) {
     Column(
         modifier = Modifier
