@@ -1,7 +1,5 @@
 package ai.arena.app.presentation.site
 
-import ai.arena.app.domain.model.PinnedSiteChat
-import ai.arena.app.domain.repository.PinnedSiteChatsRepository
 import ai.arena.app.domain.repository.SettingsRepository
 import ai.arena.app.presentation.launchSafely
 import ai.arena.app.presentation.web.openUrl
@@ -93,8 +91,6 @@ data class SiteUiState(
     val workspaceAvailable: Boolean = false,
     /** Список чатов с сайта (из его боковой панели) для быстрого переключения. */
     val siteChats: List<SiteChat> = emptyList(),
-    /** Закреплённые чаты: локальный список приложения, сайт о нём не знает. */
-    val pinnedChats: List<PinnedSiteChat> = emptyList(),
     /** Шапку сайт ещё не назвал — показываем спокойный заголовок вместо «Новый чат». */
     val chatTitleKnown: Boolean = false,
     /** Внизу страницы есть непрочитанное — показываем стрелку «вниз». */
@@ -111,10 +107,7 @@ data class SiteUiState(
  * и видео, режим агента) без API-ключа. WebView живёт в ViewModel, поэтому страница не перезагружается
  * при повороте экрана и при переходах в настройки.
  */
-class SiteViewModel(
-    private val settingsRepository: SettingsRepository,
-    private val pinnedRepository: PinnedSiteChatsRepository,
-) : ViewModel() {
+class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewModel() {
 
     private val _ui = MutableStateFlow(SiteUiState())
     val ui: StateFlow<SiteUiState> = _ui.asStateFlow()
@@ -201,41 +194,7 @@ class SiteViewModel(
                 }
         }
         observeBehavior()
-        observePinned()
     }
-
-    /**
-     * Закреплённые чаты: список хранится локально, страница получает его для меню
-     * «Закрепить / Открепить», а названия подтягиваются из списка чатов сайта.
-     */
-    private fun observePinned() {
-        launchSafely {
-            pinnedRepository.pinned.collect { chats ->
-                _ui.update { it.copy(pinnedChats = chats) }
-                pushPinnedToPage(chats)
-            }
-        }
-    }
-
-    /** Отдаём странице пути закреплённых: по ним подписывается пункт меню. */
-    private fun pushPinnedToPage(chats: List<PinnedSiteChat>) {
-        val view = webView ?: return
-        // Передаём путь и название: секцию в панели сайта рисует скрипт, ему нужно имя.
-        val items = JSONArray().apply {
-            chats.forEach { chat ->
-                put(
-                    JSONObject()
-                        .put("path", chat.key)
-                        .put("title", chat.title.ifBlank { chat.id }),
-                )
-            }
-        }
-        view.evaluateJavascript(
-            "window.__arenaSetPinned && window.__arenaSetPinned(${JSONObject.quote(items.toString())});",
-            null,
-        )
-    }
-
     /** Настройки поведения страницы: автоскролл к ответу и режим «агент». */
     private fun observeBehavior() {
         launchSafely {
@@ -375,33 +334,6 @@ class SiteViewModel(
         _ui.update { it.copy(error = false, loading = true) }
         webView?.reload()
     }
-
-    /**
-     * Закрепить или открепить чат. Хранится локально: сайт закреплений не отдаёт,
-     * а переставлять его DOM нельзя — при пагинации порядок ломается.
-     */
-    fun togglePinCurrentChat() {
-        val state = _ui.value
-        val chat = PinnedSiteChat.fromUrl(state.url, state.chatTitle, System.currentTimeMillis())
-        if (chat == null) {
-            notify("Закрепить можно только чат: откройте чат на сайте")
-            return
-        }
-        launchSafely {
-            pinnedRepository.toggle(chat)
-            val nowPinned = _ui.value.pinnedChats.any { it.key == chat.key }
-            notify(if (nowPinned) "Чат откреплён" else "Чат закреплён")
-        }
-    }
-
-    /** Открепить чат из секции «Закреплённые». */
-    fun unpin(key: String) {
-        launchSafely { pinnedRepository.unpin(key) }
-    }
-
-    /** Открыть закреплённый чат по сохранённому адресу. */
-    fun openPinned(url: String) = open(url)
-
     /**
      * Спросить у страницы название чата прямо сейчас, не дожидаясь наблюдателя.
      * Нужно при каждом переходе: сайт меняет чат без перезагрузки, и старое название
@@ -610,8 +542,6 @@ class SiteViewModel(
                 view.evaluateJavascript(arenaReadyJs(autoScrollToAnswer, followAgentOutput), null)
                 // Сайт мог открыть чат без перезагрузки: спрашиваем название сразу,
                 // не дожидаясь наблюдателя — иначе в шапке висит «Новый чат».
-                refreshChatTitle()
-                pushPinnedToPage(_ui.value.pinnedChats)
             }
             if (isGoogleHost(url)) checkGoogleBlock(view, url)
         }
@@ -846,11 +776,8 @@ class SiteViewModel(
                     onChatTitle = ::setChatTitle,
                     onWorkspaceAvailable = ::setWorkspaceAvailable,
                     onChats = { raw -> applySiteChats(SiteInfoParser.parseChats(raw)) },
-                    onTogglePin = ::onSitePinRequest,
                     onScrollState = ::setScrollState,
                 ).also { androidBridge = it }
-            view.addJavascriptInterface(bridge, BRIDGE_NAME)
-            attachPinListener(view)
         } else {
             view.removeJavascriptInterface(BRIDGE_NAME)
         }
@@ -886,56 +813,17 @@ class SiteViewModel(
     }
 
     /**
-     * Список чатов сайта пришёл: обновляем шапку и названия закреплённых. Название текущего
+     * Список чатов сайта пришёл: обновляем шапку. Название текущего
      * чата ищем по адресу — это самый надёжный источник сразу после перехода между чатами.
      */
     private fun applySiteChats(chats: List<SiteChat>) {
-        val here = PinnedSiteChat.pathOf(_ui.value.url)
-        val fromList = chats.firstOrNull { PinnedSiteChat.pathOf(it.href) == here }?.title
+        val here = SiteRoutes.pathOf(_ui.value.url)
+        val fromList = chats.firstOrNull { SiteRoutes.pathOf(it.href) == here }?.title
         _ui.update { state ->
             state.copy(
                 siteChats = chats,
                 chatTitle = if (fromList.isNullOrBlank()) state.chatTitle else fromList,
                 chatTitleKnown = state.chatTitleKnown || !fromList.isNullOrBlank(),
-            )
-        }
-        // Названия закреплённых обновляем по свежему списку сайта (ключ — путь чата).
-        val titles = chats.associate { PinnedSiteChat.pathOf(it.href) to it.title }
-        launchSafely { pinnedRepository.syncTitles(titles) }
-    }
-
-    /** Сайт попросил закрепить/открепить чат из своего меню (пункт добавляет приложение). */
-    private fun onSitePinRequest(path: String, url: String, title: String, pinnedAt: Long) {
-        val chat = PinnedSiteChat.fromUrl(path.ifBlank { url }, title, pinnedAt)
-        if (chat == null) {
-            notify("Не удалось определить чат для закрепления")
-            return
-        }
-        launchSafely {
-            pinnedRepository.toggle(chat)
-            val nowPinned = _ui.value.pinnedChats.any { it.key == chat.key }
-            recordDiagnostic("pin", "сохранено: ${chat.key}, закреплён=$nowPinned")
-            notify(if (nowPinned) "Чат откреплён" else "Чат закреплён")
-        }
-    }
-
-    /**
-     * Второй канал закрепления: событие `arena-pin` из страницы.
-     *
-     * Мост WebView иногда не находит метод (обновление поверх старой сборки), и тогда
-     * нажатие терялось молча. Событие ловит тот же обработчик, поэтому закрепление
-     * срабатывает хотя бы по одному из двух путей.
-     */
-    private fun attachPinListener(view: WebView) {
-        runCatching {
-            view.evaluateJavascript(
-                "(function(){if(window.__arenaPinBridge)return;window.__arenaPinBridge=1;" +
-                    "document.addEventListener('arena-pin',function(e){" +
-                    "try{var d=e.detail||{};" +
-                    "window.ArenaAndroid&&window.ArenaAndroid.togglePin" +
-                    "(d.path||'','https://arena.ai'+(d.path||''),d.title||'',String(Date.now()));" +
-                    "}catch(err){}},false);})();",
-                null,
             )
         }
     }
@@ -1282,7 +1170,6 @@ class SiteViewModel(
         private val onChatTitle: (String) -> Unit,
         private val onWorkspaceAvailable: (Boolean) -> Unit,
         private val onChats: (String) -> Unit,
-        private val onTogglePin: (String, String, String, Long) -> Unit,
         private val onScrollState: (Boolean, Boolean) -> Unit,
     ) {
         private var name = "arena-file"
@@ -1351,19 +1238,6 @@ class SiteViewModel(
         fun chats(json: String) {
             if (json.isBlank()) return
             onChats(json)
-        }
-
-        /**
-         * Пункт «Закрепить / Открепить» в меню чата на сайте.
-         *
-         * Время приходит строкой: WebView передаёт числа JavaScript как double, и параметр
-         * `long` в таком мосте не находится («method not found»). Строка и разбор — надёжнее.
-         */
-        @JavascriptInterface
-        fun togglePin(path: String, url: String, title: String, pinnedAt: String) {
-            // Пишем в журнал: без этого сбой закрепления неотличим от «кнопка не нажалась».
-            onDiagnostic("pin", "запрос: $path «$title»")
-            onTogglePin(path, url, title, pinnedAt.toLongOrNull() ?: System.currentTimeMillis())
         }
 
         /** Есть ли куда листать вниз и вверх: от этого зависят плавающие стрелки. */

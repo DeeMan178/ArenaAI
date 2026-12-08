@@ -194,16 +194,6 @@ fun DrawerContent(
                 .fillMaxWidth(),
             contentPadding = PaddingValues(bottom = 8.dp),
         ) {
-            // Закреплённые чаты сайта: своя секция над списком, в самом верху панели.
-            if (pinnedChats.isNotEmpty()) {
-                item(key = "pinned-site-chats") {
-                    PinnedChatsSection(
-                        chats = pinnedChats,
-                        onOpen = onOpenPinned,
-                        onUnpin = { chat -> onUnpin(chat.key) },
-                    )
-                }
-            }
             if (showApiSections) {
                 item {
                     DrawerItem(Icons.Outlined.Language, "Arena AI — сайт") {

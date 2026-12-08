@@ -11,56 +11,6 @@ enum class MessageStatus { STREAMING, DONE, ERROR }
 /** Режим диалога: обычный чат или режим задачи (чек-лист шагов). */
 enum class ChatMode { CHAT, TASK }
 
-/**
- * Закреплённый чат сайта Arena AI.
- *
- * Хранится локально: сайт сам закрепления не отдаёт, а переставлять элементы его разметки
- * нельзя — при подгрузке истории и пагинации порядок ломается. Приложение показывает свои
- * закреплённые отдельной секцией в боковой панели.
- *
- * [url] — полный адрес чата, [id] — часть пути (`/c/<id>` или `/chat/<id>`), [title] —
- * название на момент закрепления (обновляется по списку чатов сайта), [pinnedAt] — время
- * закрепления: по нему новые закреплённые встают сверху.
- */
-@Serializable
-data class PinnedSiteChat(
-    val url: String,
-    val id: String,
-    val title: String,
-    val pinnedAt: Long = 0L,
-) {
-    /** Ключ для сравнения и хранения: путь без домена и параметров. */
-    val key: String
-        get() = pathOf(url)
-
-    companion object {
-        /** Путь чата без домена, параметров и хвостового слэша: `/c/123`. */
-        fun pathOf(url: String): String {
-            val trimmed = url.trim()
-            val withoutHost = trimmed
-                .removePrefix("https://arena.ai")
-                .removePrefix("http://arena.ai")
-                .removePrefix("https://www.arena.ai")
-            val path = withoutHost.substringBefore('?').substringBefore('#')
-            return if (path.startsWith("/")) path.trimEnd('/') else "/$path".trimEnd('/')
-        }
-
-        /** Из адреса сайта собирает запись для закрепления; пусто, если это не чат. */
-        fun fromUrl(url: String, title: String, now: Long): PinnedSiteChat? {
-            val path = pathOf(url)
-            if (path.isBlank() || path == "/") return null
-            val id = path.removePrefix("/c/").removePrefix("/chat/").removePrefix("/")
-            if (id.isBlank()) return null
-            return PinnedSiteChat(
-                url = if (url.startsWith("http")) url.substringBefore('?') else "https://arena.ai$path",
-                id = id,
-                title = title.trim(),
-                pinnedAt = now,
-            )
-        }
-    }
-}
-
 /** Тип вложения. */
 enum class AttachmentKind { IMAGE, TEXT, DOCUMENT }
 

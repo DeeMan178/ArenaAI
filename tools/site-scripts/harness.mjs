@@ -54,19 +54,19 @@ check('compose arrows', ['ScrollNavButtons(', 'NavArrow(', 'KeyboardArrowUp', 'K
 check('scroll state bridge', ['window.__arenaScrollState', 'SCROLL_STATE_JS', 'fun setScrollState(',
   'fun startScrollWatcher()', 'canScrollDown'].every((s) => has(skin, s) || has(viewModel, s)));
 check('actions: script shape', ['window.__arenaSiteActions', 'function openRename()', 'function openDelete()',
-  'function decorateChatMenu()', 'function markSecondary()', 'function renderPinned(',
-  'function decorateChatRows()', 'window.__arenaNativeChatHeaderActions',
-  'data-arena-role', 'Открепить', 'Закрепить'].every((s) => has(actions, s)));
-check('actions: no own more button', !has(actions, 'arena-more-toggle') || has(actions, "querySelectorAll('.arena-more-toggle').forEach"));
-check('actions: pin bridge', has(actions, 'window.ArenaAndroid.togglePin') && has(actions, 'window.__arenaSetPinned'));
+  'function markSecondary()', 'window.__arenaNativeChatHeaderActions'].every((s) => has(actions, s)));
+// В панель сайта скрипт не вмешивается: ни своей «Ещё», ни секций, ни кнопок в строках.
+check('actions: no own sidebar controls', ['arena-more-toggle', 'arena-pinned-block', 'arena-row-menu',
+  'renderPinned', '__arenaSetPinned', 'togglePin'].every((s) => !has(actions, s)));
+check('actions: no pin items in menu', ['Закрепить', 'Открепить'].every((s) => !has(actions, s)));
 check('actions: rename/delete report menu', has(actions, 'report(\'rename\'') && has(actions, 'report(\'delete\''));
 check('title: bridge title now', has(viewModel, 'val TITLE_NOW_JS') && has(viewModel, 'fun refreshChatTitle()'));
 check('title: no stale default for a chat', has(viewModel, 'path.startsWith("/chat/") -> NO_CHAT_TITLE'));
-check('pins: repository wiring', has(viewModel, 'pinnedRepository.toggle(chat)') &&
-  has(viewModel, 'pinnedRepository.syncTitles(titles)'));
+// Закрепления сайта убраны полностью: ни хранилища, ни пунктов меню.
+check('pins: removed', !has(viewModel, 'pinnedRepository') && !has(viewModel, 'togglePin') &&
+  !has(topBar, 'PushPin') && !has(topBar, 'onTogglePin'));
 check('file sheet: gemini style', ['ModalBottomSheet(', 'FileChooserSheet(', 'FileSourceButton(',
   'PhotoCamera', 'PhotoLibrary', 'AttachFile', '"Камера"', '"Галерея"', '"Файлы"', 'CircleShape'].every((s) => has(screen, s)));
-check('top bar: pin menu item', has(topBar, 'pinned: Boolean') && has(topBar, '"Открепить"') && has(topBar, '"Закрепить"'));
 check('greeting: dictionary', has(read(path.join(root, 'app/src/main/java/ai/arena/app/presentation/site/SiteTranslator.kt')),
   'put("What would you like to do?", "С чего начнем?")'));
 
@@ -269,10 +269,8 @@ if (!jsdom) {
     check('dom: title fallback via chat list', fallback === 'Первый чат', String(fallback));
   }
 
-  // ---------- Скрипт действий: закрепление, «Ещё», меню чатов ----------
+  // ---------- Скрипт действий: сворачивание «Ещё», без правок панели ----------
   {
-    const pinCalls = [];
-    win.ArenaAndroid.togglePin = (path, url, name, at) => pinCalls.push([path, url, name, at]);
     win.eval(actions);
     await new Promise((r) => setTimeout(r, 300));
     const sidebar = doc.querySelector('[data-sidebar="sidebar"]');
@@ -282,7 +280,7 @@ if (!jsdom) {
     check('dom: secondary rows marked', secondary.length >= 3, String(secondary.length));
     check('dom: secondary rows hidden', [...secondary].every((el) => el.style.display === 'none'));
 
-    // Штатная «Ещё» сайта не дублируется: своей кнопки нет, сайтовая помечена.
+    // Своей «Ещё» нет: используется штатная кнопка сайта.
     check('dom: no duplicate more button', doc.querySelectorAll('.arena-more-toggle').length === 0);
     const siteMore = doc.querySelector('[data-arena-more="1"]');
     check('dom: site more wired', !!siteMore);
@@ -295,41 +293,14 @@ if (!jsdom) {
       check('dom: more collapses again', [...secondary].every((el) => el.style.display === 'none'));
     }
 
-    // Кнопка «⋯» появляется в каждой строке чата и открывает меню сайта.
-    const rowButtons = doc.querySelectorAll('.arena-row-menu');
-    check('dom: chat row menus added', rowButtons.length >= 2, String(rowButtons.length));
+    // Ничего своего в панели и в строках чатов не появилось.
+    check('dom: no pinned section', !doc.querySelector('.arena-pinned-block'));
+    check('dom: no row menu buttons', doc.querySelectorAll('.arena-row-menu').length === 0);
+    check('dom: sidebar rows untouched',
+      doc.querySelectorAll('[data-sidebar="sidebar"] a').length === 5,
+      String(doc.querySelectorAll('[data-sidebar="sidebar"] a').length));
 
-    // Закрепление: пункт в меню и вызов моста.
-    const menu = doc.querySelector('[role="menu"]');
-    menu.removeAttribute('data-arena-decorated');
-    win.__arenaSetPinned(JSON.stringify([{ path: '/c/1', title: 'Первый чат' }]));
-    await new Promise((r) => setTimeout(r, 1400));
-    const unpin = menu.querySelector('[data-arena-role="unpin"], [data-arena-role="pin"]');
-    check('dom: pin item decorated', !!unpin, menu.textContent.slice(0, 60));
-    if (unpin) {
-      unpin.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-      check('dom: pin bridge called', pinCalls.length >= 1 && pinCalls[0][0] === '/c/1',
-        JSON.stringify(pinCalls));
-    }
-
-    // Секция «Закреплённые» рисуется в панели сайта, выше групп истории.
-    const pinnedBlock = doc.querySelector('.arena-pinned-block');
-    check('dom: pinned section rendered', !!pinnedBlock && pinnedBlock.textContent.includes('Первый чат'),
-      pinnedBlock ? pinnedBlock.textContent.slice(0, 60) : 'нет блока');
-    const firstRow = doc.querySelector('[data-sidebar="sidebar"] a[href*="/c/"]');
-    check('dom: pinned above history',
-      !!pinnedBlock && !!firstRow &&
-      (pinnedBlock.compareDocumentPosition(firstRow) & 4) !== 0);
-    // Крестик в секции открепляет через тот же мост.
-    const before = pinCalls.length;
-    const cross = pinnedBlock && pinnedBlock.querySelector('.arena-unpin');
-    if (cross) cross.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-    check('dom: unpin from section', !cross || pinCalls.length === before + 1);
-
-    // Открытие закреплённого: путь ведёт на тот же чат.
-    check('dom: pinned row carries path',
-      !!pinnedBlock && pinnedBlock.querySelector('[data-path="/c/1"]') !== null);
-
+    // Действия шапки остались: переименование, удаление, рабочая область.
     const api = win.__arenaNativeChatHeaderActions;
     check('dom: actions api', !!api && typeof api.openRename === 'function' &&
       typeof api.deleteChat === 'function' && api.chatTitle() === 'Мой чат', api && api.chatTitle());

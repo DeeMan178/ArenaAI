@@ -11,13 +11,11 @@ import ai.arena.app.data.repository.ChatRepositoryImpl
 import ai.arena.app.data.repository.LibraryRepositoryImpl
 import ai.arena.app.data.repository.NotebookRepositoryImpl
 import ai.arena.app.data.repository.ScheduledRepositoryImpl
-import ai.arena.app.data.site.PinnedSiteChatsRepositoryImpl
 import ai.arena.app.data.scheduler.TaskScheduler
 import ai.arena.app.data.security.SecureKeyStore
 import ai.arena.app.domain.repository.ChatRepository
 import ai.arena.app.domain.repository.LibraryRepository
 import ai.arena.app.domain.repository.NotebookRepository
-import ai.arena.app.domain.repository.PinnedSiteChatsRepository
 import ai.arena.app.domain.repository.ScheduledRepository
 import ai.arena.app.domain.repository.SettingsRepository
 import ai.arena.app.domain.usecase.BuildCompletionRequestUseCase
@@ -110,10 +108,6 @@ class AppContainer(context: Context) {
 
     val scheduledRepository: ScheduledRepository =
         ScheduledRepositoryImpl(database.scheduledDao(), taskScheduler)
-
-    /** Закреплённые чаты сайта: локальный список, сайт о нём не знает. */
-    val pinnedSiteChatsRepository: PinnedSiteChatsRepository =
-        PinnedSiteChatsRepositoryImpl(appContext, json)
 
     val buildCompletionRequest = BuildCompletionRequestUseCase(attachmentStore)
 

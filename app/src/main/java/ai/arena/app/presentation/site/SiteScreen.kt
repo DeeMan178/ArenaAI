@@ -1,7 +1,6 @@
 package ai.arena.app.presentation.site
 
 import ai.arena.app.domain.model.Chat
-import ai.arena.app.domain.model.PinnedSiteChat
 import ai.arena.app.presentation.components.EmptyState
 import ai.arena.app.presentation.drawer.DrawerContent
 import ai.arena.app.presentation.drawer.DrawerViewModel
@@ -128,8 +127,6 @@ fun SiteRoute(
     val drawerUi by drawerViewModel.ui.collectAsStateWithLifecycle()
     val notebooks by notebooksViewModel.notebooks.collectAsStateWithLifecycle()
     val canRenameActiveChat = isArenaChatPage(ui.url) && ui.chatTitle.isNotBlank()
-    // Закрепление возможно только для конкретного чата, а не для главной сайта.
-    val isPinnedNow = ui.pinnedChats.any { it.key == PinnedSiteChat.pathOf(ui.url) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -288,12 +285,6 @@ fun SiteRoute(
                         onCreateNotebook = { showNotebookDialog = true },
                         onOpenNotebook = { id -> navigate(Routes.notebookDetail(id)) },
                         onOpenSettings = { navigate(Routes.SETTINGS) },
-                        pinnedChats = ui.pinnedChats,
-                        onOpenPinned = { chat ->
-                            closeDrawer()
-                            siteViewModel.openPinned(chat.url)
-                        },
-                        onUnpin = siteViewModel::unpin,
                     )
                 }
             },
@@ -305,8 +296,6 @@ fun SiteRoute(
             ) {
                 SiteTopBar(
                     title = ui.chatTitle.ifBlank { "Arena AI" },
-                    pinned = isPinnedNow,
-                    onTogglePin = siteViewModel::togglePinCurrentChat,
                     titleClickable = canRenameActiveChat,
                     workspaceAvailable = ui.workspaceAvailable || isArenaAgentPage(ui.url),
                     drawerOpen = drawerState.isOpen,
