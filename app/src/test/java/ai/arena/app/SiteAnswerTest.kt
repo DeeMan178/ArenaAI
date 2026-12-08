@@ -17,12 +17,14 @@ class SiteAnswerTest {
     @Test
     fun `skin reports finished answer and scrolls to its start`() {
         val source = script.readText()
-        assertTrue(source.contains("__arenaScrollToAnswer"))
+        // Подъём к началу ответа выполняет сам скрипт: ручной стрелки больше нет.
+        assertTrue(source.contains("function ascendToAnswer()"))
+        assertFalse(source.contains("__arenaScrollToAnswer"))
         assertTrue(source.contains("__arenaResetAutoScroll"))
         assertTrue(source.contains("STOP_TEXT"))
         assertTrue(source.contains("scrollToMessageTop"))
-        // Перемотка отключается настройкой приложения.
-        assertTrue(source.contains("window.__arenaAutoScroll === false"))
+        // Перемотка отключается настройкой приложения и читает её в момент срабатывания.
+        assertTrue(source.contains("if (!BEHAVIOR.autoScroll) return;"))
     }
 
     @Test

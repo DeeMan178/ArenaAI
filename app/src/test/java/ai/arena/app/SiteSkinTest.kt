@@ -104,10 +104,12 @@ class SiteSkinTest {
             "src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt",
         ).readText()
 
-        // Кнопки рисует приложение: полупрозрачные, появляются по состоянию со страницы.
+        // Кнопку рисует приложение: полупрозрачная, появляется по состоянию со страницы.
         assertTrue(screen.contains("ScrollNavButtons("))
         assertTrue(screen.contains("NavArrow("))
-        assertTrue(screen.contains("KeyboardArrowUp"))
+        // Стрелки вверх больше нет: она оказалась неэффективной, подъём делает автоскролл.
+        assertFalse(screen.contains("KeyboardArrowUp"))
+        assertFalse(screen.contains("canScrollUp"))
         // Нижняя стрелка есть на всех страницах: и в чате, и в режиме «агент».
         assertTrue(screen.contains("KeyboardArrowDown"))
         assertTrue(screen.contains("canScrollDown = ui.canScrollDown"))
@@ -121,10 +123,10 @@ class SiteSkinTest {
         assertTrue(viewModel.contains("SCROLL_STATE_JS"))
         assertTrue(viewModel.contains("fun startScrollWatcher()"))
         assertTrue(viewModel.contains("canScrollDown"))
-        // Стрелка в правом верхнем углу под шапкой.
-        assertTrue(screen.contains("Alignment.TopEnd"))
-        // Подъём по ответам и прыжок вниз остались в странице.
+        // Прыжок вниз остался в странице; ручного подъёма больше нет.
+        assertFalse(screen.contains("Alignment.TopEnd"))
         assertTrue(source.contains("function ascendToAnswer()"))
+        assertFalse(source.contains("__arenaScrollToAnswer"))
         assertTrue(source.contains("window.__arenaScrollToEnd"))
         assertTrue(source.contains("function scrollToMessageTop("))
     }
