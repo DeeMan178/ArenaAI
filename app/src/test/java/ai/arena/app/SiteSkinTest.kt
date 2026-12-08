@@ -119,9 +119,8 @@ class SiteSkinTest {
         assertTrue(viewModel.contains("SCROLL_STATE_JS"))
         assertTrue(viewModel.contains("fun startScrollWatcher()"))
         assertTrue(viewModel.contains("canScrollDown"))
-        // Стрелка выше центра, позиция считается от высоты без клавиатуры.
-        assertTrue(screen.contains("BoxWithConstraints"))
-        assertTrue(screen.contains("-maxHeight * 0.26f"))
+        // Стрелка в правом верхнем углу под шапкой.
+        assertTrue(screen.contains("Alignment.TopEnd"))
         // Подъём по ответам и прыжок вниз остались в странице.
         assertTrue(source.contains("function ascendToAnswer()"))
         assertTrue(source.contains("window.__arenaScrollToEnd"))
@@ -209,6 +208,11 @@ class SiteSkinTest {
         assertTrue(source.contains("function turnNodes()"))
         assertTrue(source.contains("var nodes = turnNodes();"))
         assertTrue(source.contains("turnNodes().length"))
+        // Шаг подъёма — не меньше пятой части экрана, иначе «по строчке».
+        assertTrue(source.contains("var minStep = Math.max(120, window.innerHeight * 0.2)"))
+        // Точные признаки сообщения важнее эвристики.
+        assertTrue(source.contains("[data-testid=\"message\"]"))
+        assertTrue(source.contains("function turnSelector()"))
         // Стрелка одна и только вверх.
         assertTrue(source.contains("up: !atTop()"))
     }

@@ -487,9 +487,9 @@
   }
 
   /**
-   * Реплики диалога: строки, из которых собрана переписка. Разметка сайта меняется, поэтому
-   * ищем контейнер, у которого много дочерних блоков с текстом — это и есть лента сообщений.
-   * Отдельные абзацы внутри ответа репликами не считаются: иначе подъём идёт по три строки.
+   * Блоки, на которые делится переписка. Приоритет — явные признаки сообщения:
+   * сайт отдаёт их точно (data-testid="message"), а эвристика «многодетный контейнер»
+   * подходит только как запасной путь и легко путает абзацы с сообщениями.
    */
   function turnNodes() {
     var box = chatScroller();
@@ -498,32 +498,68 @@
     }
     if (!box) return [];
 
-    // Явные признаки реплики, если сайт их отдаёт.
-    var marked = box.querySelectorAll('[data-testid*="turn"], [data-turn], [class*="turn"]');
-    if (marked.length >= 2) {
-      return outerOnly(Array.prototype.filter.call(marked, function (n) {
-        return n.getBoundingClientRect().height >= 40;
-      }));
+    // 1. Явные признаки реплики.
+    var candidates = [
+      '[data-turn]',
+      '[data-message-id]',
+      '[data-message-author-role]',
+      '[data-evaluation-user-message]',
+      'article',
+      '[data-testid="message"]',
+      '[data-testid*="conversation-turn"]'
+    ];
+    for (var c = 0; c < candidates.length; c++) {
+      var list = box.querySelectorAll(candidates[c]);
+      if (list.length < 2) continue;
+      var filtered = [];
+      for (var i = 0; i < list.length; i++) {
+        var node = list[i];
+        if (node.closest('form, nav, aside, header, footer')) continue;
+        if (node.getBoundingClientRect().height < 40) continue;
+        filtered.push(node);
+      }
+      var outer = outerOnly(filtered);
+      // Финальный отсев: подпись под сообщением (модель, время) короче полезного текста.
+      outer = outer.filter(hasRealText);
+      if (outer.length >= 2) return outer;
     }
 
-    // Иначе — самый «многодетный» контейнер, где дети похожи на сообщения.
+    // 2. Запасной путь: лента, собранная из похожих по размеру детей одного контейнера.
     var best = [];
-    var all = box.querySelectorAll('div, section, li, article');
-    for (var i = 0; i < all.length; i++) {
-      var kids = all[i].children;
-      if (!kids || kids.length < 2 || kids.length > 600) continue;
+    var bestMedian = 0;
+    var all = box.querySelectorAll('div, section');
+    for (var a = 0; a < all.length; a++) {
+      var kids = all[a].children;
+      if (!kids || kids.length < 2 || kids.length > 400) continue;
+      var heights = [];
       var good = 0;
       for (var k = 0; k < kids.length; k++) {
         var rect = kids[k].getBoundingClientRect();
         var text = (kids[k].innerText || '').replace(/\s+/g, ' ').trim();
-        if (rect.height >= 40 && text.length >= 12) good++;
+        // Сообщение — заметный блок: высота от 48 px и осмысленный текст.
+        if (rect.height >= 48 && text.length >= 12) {
+          good++;
+          heights.push(rect.height);
+        }
       }
-      // Почти все дети — содержательные блоки: это лента сообщений.
-      if (good >= 2 && good >= kids.length * 0.8 && kids.length > best.length) {
+      if (good < 2 || good < kids.length * 0.9) continue;
+      heights.sort(function (x, y) { return x - y; });
+      var median = heights[Math.floor(heights.length / 2)];
+      // Сообщения похожи по масштабу; абзацы тоже, но у ленты блоков обычно больше.
+      if (kids.length > best.length && median >= 60) {
         best = Array.prototype.slice.call(kids, 0, kids.length);
+        bestMedian = median;
       }
     }
-    return best;
+    if (best.length) return outerOnly(best.filter(hasRealText));
+    return [];
+  }
+
+  /** В блоке есть настоящий текст, а не только подпись или иконка. */
+  function hasRealText(node) {
+    var text = (node.innerText || '').replace(/\s+/g, ' ').trim();
+    if (text.length >= 40) return true;
+    return text.length >= 8 && node.getBoundingClientRect().height >= 60;
   }
 
   /** Убираем вложенные узлы: остаются только внешние блоки. */
@@ -724,6 +760,9 @@
     var goingUp = now - LAST_ASCEND_AT < 1500;
     LAST_ASCEND_AT = now;
 
+    // Минимальный шаг: не меньше пятой части экрана. Иначе подъём «по строчке».
+    var minStep = Math.max(120, window.innerHeight * 0.2);
+
     var current = -1;
     for (var i = 0; i < nodes.length; i++) {
       if (messageKey(nodes[i], i) === ASCEND.key) { current = i; break; }
@@ -731,11 +770,15 @@
 
     var target = -1;
     if (goingUp && current >= 0) {
-      target = current - 1;
+      var fromTop = nodes[current].getBoundingClientRect().top;
+      for (var k = current - 1; k >= 0; k--) {
+        if (nodes[k].getBoundingClientRect().top < fromTop - minStep) { target = k; break; }
+      }
+      if (target < 0) target = 0;
     } else {
-      // Ближайшая реплика, чей верх уже скрыт над экраном.
+      // Ближайший блок, который начинается заметно выше экрана.
       for (var j = nodes.length - 1; j >= 0; j--) {
-        if (nodes[j].getBoundingClientRect().top < limit - 8) { target = j; break; }
+        if (nodes[j].getBoundingClientRect().top < limit - minStep) { target = j; break; }
       }
       if (target < 0) target = 0;
     }
@@ -867,10 +910,28 @@
     return JSON.stringify({
       messages: nodes.length,
       turns: turnNodes().length,
+      selector: turnSelector(),
       scroller: box ? (box.id || box.className || box.tagName) : 'none',
       remaining: Math.round(scrollRemaining())
     });
   };
+
+  /** Каким признаком нашлись реплики — для «Проверки сайта». */
+  function turnSelector() {
+    var box = chatScroller();
+    if (!box || box === document.scrollingElement || box === document.documentElement) {
+      box = document.body;
+    }
+    if (!box) return 'none';
+    var names = ['[data-turn]', '[data-message-id]', '[data-message-author-role]',
+      '[data-evaluation-user-message]', 'article', '[data-testid="message"]',
+      '[data-testid*="conversation-turn"]'];
+    for (var i = 0; i < names.length; i++) {
+      var n = box.querySelectorAll(names[i]);
+      if (n.length >= 2) return names[i] + ' (' + n.length + ')';
+    }
+    return 'fallback';
+  }
 
   /** Режим «агент»: страница агента, а не обычный чат. */
   function isAgentMode() {

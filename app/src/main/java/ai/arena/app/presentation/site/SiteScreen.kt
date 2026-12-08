@@ -32,7 +32,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,7 +41,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -733,18 +731,17 @@ private fun ScrollNavButtons(
     canScrollUp: Boolean,
     onUp: () -> Unit,
 ) {
-    // Высота считается уже без клавиатуры (imePadding выше): стрелка стоит выше центра
-    // экрана и никогда не попадает в поле ввода.
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    // Стрелка держится в правом верхнем углу, под шапкой: там она не закрывает текст
+    // ответа и не мешает ни полю ввода, ни кнопкам под ним.
+    Box(modifier = Modifier.fillMaxSize()) {
         NavArrow(
             icon = Icons.Outlined.KeyboardArrowUp,
             label = "К началу ответа",
             visible = canScrollUp,
             onClick = onUp,
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 6.dp)
-                .offset(y = -maxHeight * 0.26f),
+                .align(Alignment.TopEnd)
+                .padding(top = 10.dp, end = 8.dp),
         )
     }
 }
