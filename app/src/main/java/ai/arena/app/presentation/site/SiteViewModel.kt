@@ -1321,10 +1321,16 @@ class SiteViewModel(
             onChats(json)
         }
 
-        /** Пункт «Закрепить / Открепить» в меню чата на сайте. */
+        /**
+         * Пункт «Закрепить / Открепить» в меню чата на сайте.
+         *
+         * Время приходит строкой: WebView передаёт числа JavaScript как double, и параметр
+         * `long` в таком мосте не находится («method not found»). Строка и разбор — надёжнее.
+         */
         @JavascriptInterface
-        fun togglePin(path: String, url: String, title: String, pinnedAt: Long) =
-            onTogglePin(path, url, title, pinnedAt)
+        fun togglePin(path: String, url: String, title: String, pinnedAt: String) {
+            onTogglePin(path, url, title, pinnedAt.toLongOrNull() ?: System.currentTimeMillis())
+        }
 
         /** Есть ли куда листать вниз и вверх: от этого зависят плавающие стрелки. */
         @JavascriptInterface

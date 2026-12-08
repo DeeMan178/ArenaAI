@@ -335,11 +335,12 @@
   function togglePin(path, title) {
     try {
       if (window.ArenaAndroid && typeof window.ArenaAndroid.togglePin === 'function') {
+        // Время передаём строкой: числа из JS приходят в мост как double.
         window.ArenaAndroid.togglePin(
           path,
           'https://arena.ai' + path,
           String(title || '').slice(0, 120),
-          Date.now()
+          String(Date.now())
         );
       }
     } catch (error) {
