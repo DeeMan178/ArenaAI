@@ -1,6 +1,7 @@
 package ai.arena.app.presentation.site
 
 import ai.arena.app.domain.model.Chat
+import ai.arena.app.domain.model.PinnedSiteChat
 import ai.arena.app.presentation.components.EmptyState
 import ai.arena.app.presentation.drawer.DrawerContent
 import ai.arena.app.presentation.drawer.DrawerViewModel

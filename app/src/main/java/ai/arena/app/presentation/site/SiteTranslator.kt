@@ -200,6 +200,11 @@ object SiteTranslator {
         put("Type a message...", "Введите сообщение...")
         put("What can I help with?", "Чем я могу помочь?")
         put("How can I help you today?", "Как я могу помочь вам сегодня?")
+        // Приветствие на пустом экране нового чата — утверждённая формулировка.
+        put("What would you like to do?", "С чего начнем?")
+        put("What would you like to do today?", "С чего начнем?")
+        put("What's on your mind today?", "С чего начнем?")
+        put("Where should we start?", "С чего начнем?")
 
         // Предупреждение на главной
         put(

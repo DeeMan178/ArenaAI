@@ -376,17 +376,30 @@
     parent.appendChild(style);
   }
 
-  /** Родитель-список пунктов панели: тот, где лежит «Новый чат». */
+  /**
+   * Родитель-список пунктов панели: тот, где лежит «Новый чат».
+   * Если селектор «Нового чата» не сработал, ищем по тексту — сайт меняет разметку чаще,
+   * чем подпись пункта.
+   */
   function sidebarList() {
     var newChat = find('sidebarNewChat', ['a[href="/chat"]', '[data-perf-target*="new-chat"]']);
-    if (newChat && newChat.parentElement) return newChat.parentElement;
-    var sidebar = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
-    if (!sidebar) return null;
-    var links = sidebar.querySelectorAll('a, button');
-    for (var i = 0; i < links.length; i++) {
-      if (pathOf(links[i].getAttribute('href') || '') === '/chat') return links[i].parentElement;
+    if (!newChat) {
+      var sidebar = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
+      if (!sidebar) return null;
+      var links = sidebar.querySelectorAll('a, button');
+      var wanted = textLabels('sidebarNewChat', ['new chat', 'новый чат']);
+      for (var i = 0; i < links.length; i++) {
+        var href = pathOf(links[i].getAttribute('href') || '');
+        var text = lower(links[i].textContent);
+        if (href === '/chat' || wanted.indexOf(text) >= 0) {
+          newChat = links[i];
+          break;
+        }
+      }
     }
-    return null;
+    if (newChat && newChat.parentElement) return newChat.parentElement;
+    var box = find('sidebar', ['[data-sidebar="sidebar"]', 'aside']);
+    return box || null;
   }
 
   /** Помечаем вторичные пункты (рейтинг, inbox, поиск) и прячем их под «Ещё». */

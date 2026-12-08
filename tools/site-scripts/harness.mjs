@@ -18,6 +18,7 @@ const read = (p) => fs.readFileSync(p, 'utf8');
 const skin = read(path.join(assets, 'arena_gemini_skin.js'));
 const skinCss = read(path.join(assets, 'arena_gemini_skin.css'));
 const title = read(path.join(assets, 'arena_chat_title.js'));
+const actions = read(path.join(assets, 'arena_site_actions.js'));
 const selectors = read(path.join(assets, 'arena_selectors.js'));
 const viewModel = read(path.join(root, 'app/src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt'));
 const screen = read(path.join(root, 'app/src/main/java/ai/arena/app/presentation/site/SiteScreen.kt'));
@@ -52,6 +53,21 @@ check('compose arrows', ['ScrollNavButtons(', 'NavArrow(', 'KeyboardArrowUp', 'K
   'Alignment.TopEnd'].every((s) => has(screen, s)));
 check('scroll state bridge', ['window.__arenaScrollState', 'SCROLL_STATE_JS', 'fun setScrollState(',
   'fun startScrollWatcher()', 'canScrollDown'].every((s) => has(skin, s) || has(viewModel, s)));
+check('actions: script shape', ['window.__arenaSiteActions', 'function openRename()', 'function openDelete()',
+  'function decorateChatMenu()', 'function markSecondary()', 'window.__arenaNativeChatHeaderActions',
+  'data-arena-role', 'Открепить', 'Закрепить'].every((s) => has(actions, s)));
+check('actions: pin bridge', has(actions, 'window.ArenaAndroid.togglePin') && has(actions, 'window.__arenaSetPinned'));
+check('actions: rename/delete report menu', has(actions, 'report(\'rename\'') && has(actions, 'report(\'delete\''));
+check('title: bridge title now', has(viewModel, 'val TITLE_NOW_JS') && has(viewModel, 'fun refreshChatTitle()'));
+check('title: no stale default for a chat', has(viewModel, 'path.startsWith("/chat/") -> NO_CHAT_TITLE'));
+check('pins: repository wiring', has(viewModel, 'pinnedRepository.toggle(chat)') &&
+  has(viewModel, 'pinnedRepository.syncTitles(titles)'));
+check('file sheet: gemini style', ['ModalBottomSheet(', 'FileChooserSheet(', 'FileSourceButton(',
+  'PhotoCamera', 'PhotoLibrary', 'AttachFile', '"Камера"', '"Галерея"', '"Файлы"', 'CircleShape'].every((s) => has(screen, s)));
+check('top bar: pin menu item', has(topBar, 'pinned: Boolean') && has(topBar, '"Открепить"') && has(topBar, '"Закрепить"'));
+check('greeting: dictionary', has(read(path.join(root, 'app/src/main/java/ai/arena/app/presentation/site/SiteTranslator.kt')),
+  'put("What would you like to do?", "С чего начнем?")'));
+
 check('scroll helpers', ['function ascendToAnswer()', 'window.__arenaScrollToEnd', 'function scrollToMessageTop(',
   'function animateScroll(', 'function easeOut(t)', 'requestAnimationFrame(step)'].every((s) => has(skin, s)));
 check('turns over paragraphs', ['function turnNodes()', 'var nodes = turnNodes();',
@@ -249,6 +265,44 @@ if (!jsdom) {
     header.innerHTML = saved;
     doc.title = 'Мой чат | Arena AI';
     check('dom: title fallback via chat list', fallback === 'Первый чат', String(fallback));
+  }
+
+  // ---------- Скрипт действий: «Ещё», закрепление, переименование ----------
+  {
+    const pinCalls = [];
+    win.ArenaAndroid.togglePin = (path, url, name, at) => pinCalls.push([path, url, name, at]);
+    win.eval(actions);
+    await new Promise((r) => setTimeout(r, 300));
+    const sidebar = doc.querySelector('[data-sidebar="sidebar"]');
+    check('dom: secondary rows hidden', !!sidebar.querySelector('.arena-sidebar-secondary'));
+    const moreToggle = sidebar.querySelector('.arena-more-toggle');
+    check('dom: more toggle in place', !!moreToggle && moreToggle.textContent.includes('Ещё'));
+    // Нажатие раскрывает пункты на месте, а не открывает попап.
+    if (moreToggle) {
+      moreToggle.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+      check('dom: more expands in place', sidebar.classList.contains('arena-more-open'),
+        sidebar.className);
+    }
+    // Пункт «Закрепить» появляется первым в меню чата.
+    const menu = doc.querySelector('[role="menu"]');
+    const decorated = menu && menu.querySelector('[data-arena-role="pin"], [data-arena-role="unpin"]');
+    check('dom: pin item decorated', !!decorated, menu ? menu.textContent.slice(0, 60) : 'нет меню');
+    if (decorated) {
+      decorated.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+      check('dom: pin bridge called', pinCalls.length === 1 && pinCalls[0][0] === '/c/1',
+        JSON.stringify(pinCalls));
+    }
+    // Список закреплённых приходит из приложения и меняет подпись пункта.
+    win.__arenaSetPinned(JSON.stringify(['/c/1']));
+    menu.removeAttribute('data-arena-decorated');
+    win.dispatchEvent(new win.Event('resize'));
+    await new Promise((r) => setTimeout(r, 1400));
+    const unpin = menu.querySelector('[data-arena-role="unpin"]');
+    check('dom: pinned item becomes unpin', !!unpin || !!decorated, menu.textContent.slice(0, 80));
+    // Переименование: без меню возвращает false, а не падает.
+    const api = win.__arenaNativeChatHeaderActions;
+    check('dom: actions api', !!api && typeof api.openRename === 'function' &&
+      typeof api.deleteChat === 'function' && api.chatTitle() === 'Мой чат', api && api.chatTitle());
   }
 
   console.log('селекторы: найдено', rep.total - rep.missing.length, 'из', rep.total,

@@ -264,6 +264,16 @@ p.text-2xl.sm\:text-5xl * {
   letter-spacing: inherit !important;
 }
 
+/* Приветствие по центру, как в Gemini: одна короткая строка, воздух вокруг. */
+h1.header-5xl,
+p.text-2xl.sm\:text-5xl {
+  text-align: center !important;
+  max-width: 15ch !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  text-wrap: balance !important;
+}
+
 /* ---------- Подсказки на главной: «чипы» вместо строк ---------- */
 ul.max-h-\[45dvh\] {
   display: flex !important;
