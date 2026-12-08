@@ -1,6 +1,7 @@
 package ai.arena.app.presentation.settings
 
 import ai.arena.app.domain.model.ProviderType
+import ai.arena.app.domain.model.WorkMode
 import ai.arena.app.presentation.components.ArenaTextField
 import ai.arena.app.presentation.components.ChoiceChip
 import ai.arena.app.presentation.components.ConfirmDialog
@@ -16,13 +17,21 @@ import ai.arena.app.presentation.theme.SurfaceDark
 import ai.arena.app.presentation.theme.TextPrimary
 import ai.arena.app.presentation.theme.TextSecondary
 import ai.arena.app.presentation.theme.TextTertiary
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +45,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -64,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -108,15 +119,41 @@ fun SettingsRoute(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item {
-                    SettingsCard("Сайт Arena AI") {
+                    SettingsCard(
+                        title = "Режим работы",
+                        subtitle = "Сайт Arena AI — основной режим, ключ не нужен. Прямой API — " +
+                            "расширенный: свой чат через ключ провайдера.",
+                    ) {
+                        WorkModeSelector(
+                            selected = settings.workMode,
+                            onSelect = { mode ->
+                                viewModel.updateSettings {
+                                    // Прячем разделы API заодно с режимом: одно действие — один результат.
+                                    it.copy(workMode = mode, showApiSections = mode == WorkMode.API)
+                                }
+                            },
+                        )
+                        Spacer(Modifier.height = 4.dp)
                         Text(
-                            text = "Главный экран приложения — это сайт Arena AI: чаты, выбор моделей, " +
-                                "генерация картинок и видео, режим агента. Вход — по аккаунту Google " +
-                                "или по почте, ключ не нужен.",
+                            text = if (settings.workMode == WorkMode.SITE) {
+                                "Главный экран — сайт Arena AI: чаты, выбор моделей, картинки и видео, " +
+                                    "режим агента. Вход по аккаунту Google или почте."
+                            } else {
+                                "Главный экран по-прежнему сайт, а разделы API включены: чаты через " +
+                                    "ключ, библиотека, задачи по расписанию, живой разговор."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )
-                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+
+                item {
+                    SettingsCard(
+                        title = "Интерфейс",
+                        collapsible = true,
+                        initiallyExpanded = false,
+                    ) {
                         SwitchRow(
                             label = "Оформление в стиле Gemini",
                             checked = settings.siteGeminiSkin,
@@ -138,14 +175,33 @@ fun SettingsRoute(
                                 viewModel.updateSettings { it.copy(siteBrowserUserAgent = value) }
                             },
                         )
+                        SwitchRow(
+                            label = "Показывать разделы API в меню",
+                            checked = settings.showApiSections,
+                            onCheckedChange = { value ->
+                                viewModel.updateSettings { it.copy(showApiSections = value) }
+                            },
+                        )
+                        Text(
+                            text = "Разделы API работают через ключ провайдера: библиотека, задачи по " +
+                                "расписанию, живой разговор. В режиме сайта они скрыты.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextTertiary,
+                        )
                     }
                 }
 
                 item {
-                }
-
-                item {
-                    SettingsCard("Подключение") {
+                    SettingsCard(
+                        title = "Подключение",
+                        subtitle = if (settings.workMode == WorkMode.API) {
+                            "Ключ и адрес сервиса для прямого доступа к моделям"
+                        } else {
+                            "Ключ API не нужен: включите расширенный режим, чтобы настроить провайдера"
+                        },
+                        collapsible = true,
+                        initiallyExpanded = settings.workMode == WorkMode.API,
+                    ) {
                         ProviderType.entries.forEach { type ->
                             ProviderRow(
                                 type = type,
@@ -368,7 +424,11 @@ fun SettingsRoute(
                 }
 
                 item {
-                    SettingsCard("Параметры генерации") {
+                    SettingsCard(
+                        title = "Параметры генерации",
+                        collapsible = true,
+                        initiallyExpanded = settings.workMode == WorkMode.API,
+                    ) {
                         var systemPrompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
                         ArenaTextField(
                             value = systemPrompt,
@@ -424,7 +484,11 @@ fun SettingsRoute(
                 }
 
                 item {
-                    SettingsCard("Интерфейс") {
+                    SettingsCard(
+                        title = "Поведение",
+                        subtitle = "Клавиатура, озвучивание и прокрутка",
+                        collapsible = true,
+                    ) {
                         SwitchRow(
                             label = "Отправка по Enter (аппаратная клавиатура)",
                             checked = settings.sendWithEnter,
@@ -453,7 +517,10 @@ fun SettingsRoute(
                 }
 
                 item {
-                    SettingsCard("Данные и безопасность") {
+                    SettingsCard(
+                        title = "Данные и безопасность",
+                        collapsible = true,
+                    ) {
                         Text(
                             text = "API-ключи хранятся в зашифрованном виде (AES-256/GCM, ключ в Android Keystore) и не попадают в резервные копии.",
                             style = MaterialTheme.typography.bodySmall,
@@ -514,22 +581,138 @@ private fun providerHint(type: ProviderType): String = when (type) {
     ProviderType.CUSTOM -> "Полный URL endpoint. Принимаются ответы OpenAI-формата, SSE и поля content/text/response."
 }
 
+/**
+ * Карточка настроек. С [collapsible] — аккордеон: заголовок и подзаголовок видны всегда,
+ * содержимое раскрывается по нажатию и плавно появляется. По умолчанию свёрнуто:
+ * экран настроек остаётся коротким, а нужный блок открывается одним касанием.
+ */
 @Composable
-private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun SettingsCard(
+    title: String,
+    subtitle: String? = null,
+    collapsible: Boolean = false,
+    initiallyExpanded: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var expanded by remember { mutableStateOf(initiallyExpanded || !collapsible) }
+    val arrow by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(180),
+        label = "arrow",
+    )
     Surface(
         color = Graphite,
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
-            content()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (collapsible) {
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { expanded = !expanded }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(vertical = if (collapsible) 2.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                    )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+                if (collapsible) {
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Свернуть" else "Развернуть",
+                        tint = TextSecondary,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .rotate(arrow),
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = tween(200)) + fadeIn(tween(160)),
+                exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(120)),
+            ) {
+                Column(Modifier.padding(top = 12.dp)) { content() }
+            }
         }
+    }
+}
+
+/**
+ * Переключатель режима работы: «Сайт Arena AI» (основной) и «Прямой API» (расширенный).
+ * Оформлен как сегменты, а не как радио-список: выбор должен читаться за полсекунды.
+ */
+@Composable
+private fun WorkModeSelector(selected: WorkMode, onSelect: (WorkMode) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9999.dp))
+            .background(SurfaceDark)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ModeSegment(
+            label = "Сайт Arena AI",
+            hint = "без ключа",
+            active = selected == WorkMode.SITE,
+            onClick = { onSelect(WorkMode.SITE) },
+        )
+        ModeSegment(
+            label = "Прямой API",
+            hint = "с ключом",
+            active = selected == WorkMode.API,
+            onClick = { onSelect(WorkMode.API) },
+        )
+    }
+}
+
+@Composable
+private fun RowScope.ModeSegment(
+    label: String,
+    hint: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(9999.dp))
+            .background(if (active) AccentBlue else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (active) Color.White else TextPrimary,
+        )
+        Text(
+            text = hint,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) Color.White.copy(alpha = 0.8f) else TextSecondary,
+        )
     }
 }
 

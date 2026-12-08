@@ -96,9 +96,6 @@ fun ArenaNavHost(container: AppContainer) {
                 notebooksViewModel = notebooksViewModel,
                 navController = navController,
                 showApiSections = settingsUi.settings.showApiSections,
-                onToggleApiSections = { show ->
-                    settingsViewModel.updateSettings { it.copy(showApiSections = show) }
-                },
                 onOpenApiChat = { id ->
                     chatViewModel.openChat(id)
                     navController.navigate(Routes.CHAT) { launchSingleTop = true }

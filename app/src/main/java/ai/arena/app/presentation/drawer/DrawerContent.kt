@@ -102,7 +102,6 @@ fun DrawerContent(
     onOpenNotebook: (String) -> Unit,
     onOpenSettings: () -> Unit,
     showApiSections: Boolean = true,
-    onToggleApiSections: (Boolean) -> Unit = {},
     onOpenSiteRoute: (String) -> Unit = {},
     onReloadSite: () -> Unit = {},
     onLogoutSite: () -> Unit = {},
@@ -279,13 +278,6 @@ fun DrawerContent(
                 }
             }
 
-            item {
-                ApiSectionsSwitch(
-                    checked = showApiSections,
-                    onCheckedChange = onToggleApiSections,
-                )
-            }
-
             if (showApiSections) {
                 item {
                     SectionTitle(
@@ -373,47 +365,6 @@ fun DrawerContent(
     }
 }
 
-@Composable
-private fun ApiSectionsSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Tune,
-            contentDescription = null,
-            tint = TextSecondary,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = "Чаты через API-ключ",
-                style = MaterialTheme.typography.labelLarge,
-                color = TextPrimary,
-            )
-            Text(
-                text = "Свои ключи OpenAI, Gemini, Anthropic",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = PureBlack,
-                checkedTrackColor = AccentBlue,
-                uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = SurfaceDark,
-                uncheckedBorderColor = DividerDark,
-            ),
-        )
-    }
-}
 
 @Composable
 private fun DrawerItem(icon: ImageVector, label: String, onClick: () -> Unit) {

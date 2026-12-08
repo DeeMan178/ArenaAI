@@ -450,10 +450,6 @@ class SiteViewModel(
 
     fun consumeNotice() = _ui.update { it.copy(notice = null) }
 
-    fun setShowApiSections(show: Boolean) {
-        launchSafely { settingsRepository.update { it.copy(showApiSections = show) } }
-    }
-
     /** Выход из аккаунта на сайте: чистим cookies и локальные данные, открываем новый чат. */
     fun logout() {
         val view = webView

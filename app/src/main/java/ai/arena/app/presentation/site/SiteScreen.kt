@@ -118,7 +118,6 @@ fun SiteRoute(
     notebooksViewModel: NotebooksViewModel,
     navController: NavHostController,
     showApiSections: Boolean,
-    onToggleApiSections: (Boolean) -> Unit,
     onOpenApiChat: (String) -> Unit,
 ) {
     val ui by siteViewModel.ui.collectAsStateWithLifecycle()
@@ -289,7 +288,6 @@ fun SiteRoute(
                         onCreateNotebook = { showNotebookDialog = true },
                         onOpenNotebook = { id -> navigate(Routes.notebookDetail(id)) },
                         onOpenSettings = { navigate(Routes.SETTINGS) },
-                        onToggleApiSections = onToggleApiSections,
                         pinnedChats = ui.pinnedChats,
                         onOpenPinned = { chat ->
                             closeDrawer()
