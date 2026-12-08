@@ -343,8 +343,26 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         val view = webView ?: return
         view.evaluateJavascript(TITLE_NOW_JS) { raw ->
             val title = decodeJsString(raw).trim()
+            // Пустой ответ значит «сайт ещё перерисовывает шапку»: верное имя не затираем.
             if (title.isNotEmpty()) setChatTitle(title)
         }
+    }
+
+    /**
+     * Подсказка из списка чатов сайта: если чат уже есть в истории, его название известно
+     * раньше, чем сайт обновит шапку — так в шапке не висит имя прошлого чата.
+     */
+    private fun hintTitleFromChats(url: String) {
+        val path = SiteRoutes.pathOf(url)
+        val match = _ui.value.siteChats.firstOrNull { SiteRoutes.pathOf(it.href) == path } ?: return
+        if (match.title.isBlank()) return
+        if (!_ui.value.chatTitleKnown || _ui.value.chatTitle != match.title) setChatTitle(match.title)
+        // Запоминаем и на странице: её наблюдатель не отправит пустое значение.
+        webView?.evaluateJavascript(
+            "window.__arenaRememberTitle && window.__arenaRememberTitle(" +
+                "${JSONObject.quote(path)}, ${JSONObject.quote(match.title)});",
+            null,
+        )
     }
 
     /** Открывает штатное действие переименования активного чата на сайте Arena. */
@@ -572,21 +590,25 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            // Пустое название не ставим: раньше переход на /chat/<id> обнулял заголовок,
+            // и шапка оставалась пустой до ручного «Обновить».
+            val fallback = defaultChatTitle(url)
             val changed = _ui.value.url != url
             _ui.update {
                 it.copy(
                     url = url,
-                    chatTitle = if (!changed) it.chatTitle else defaultChatTitle(url),
-                    chatTitleKnown = if (!changed) it.chatTitleKnown else defaultChatTitle(url).isNotBlank(),
+                    chatTitle = if (!changed) it.chatTitle else fallback.ifBlank { it.chatTitle },
+                    chatTitleKnown = if (!changed) it.chatTitleKnown else fallback.isNotBlank(),
                     workspaceAvailable = if (!changed) it.workspaceAvailable else false,
                     canGoBack = view.canGoBack(),
                 )
             }
-            // Переход между чатами на сайте — без перезагрузки страницы: название спрашиваем
-            // у страницы сразу, иначе шапка показывает прошлый чат до ручного «Обновить».
-            if (changed && isArenaHost(url)) {
-                view.postDelayed({ refreshChatTitle() }, 120)
-                view.postDelayed({ refreshChatTitle() }, 600)
+            if (!changed || !isArenaHost(url)) return
+            // Переход между чатами — без перезагрузки страницы. Название спрашиваем несколько
+            // раз: сайт подгружает историю и перерисовывает шапку с задержкой.
+            hintTitleFromChats(url)
+            listOf(90L, 260L, 600L, 1200L, 2200L).forEach { delay ->
+                view.postDelayed({ refreshChatTitle() }, delay)
             }
         }
     }
@@ -819,7 +841,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
      */
     private fun applySiteChats(chats: List<SiteChat>) {
         val here = SiteRoutes.pathOf(_ui.value.url)
+        // Новый чат открыт на общем /chat, а в истории он уже со своим адресом и названием:
+        // берём первый чат списка, иначе в шапке висит имя прошлого чата или «Новый чат».
         val fromList = chats.firstOrNull { SiteRoutes.pathOf(it.href) == here }?.title
+            ?: chats.firstOrNull()
+                ?.takeIf { (here == "/chat" || here == "/") && it.title.isNotBlank() }?.title
         _ui.update { state ->
             state.copy(
                 siteChats = chats,

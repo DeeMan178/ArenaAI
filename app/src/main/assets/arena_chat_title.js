@@ -254,39 +254,93 @@
     deleteChat: deleteChat
   };
 
-  /** Чат, в котором сейчас пользователь: путь страницы сравниваем со списком панели. */
-  function chatFromList() {
-    if (!window.__arenaChats) return '';
-    var raw = window.__arenaChats();
-    if (!raw) return '';
+  /**
+   * Название из списка чатов боковой панели.
+   *
+   * [paths] — чем ещё может быть текущий чат, кроме адреса страницы: сайт открывает новый
+   * чат на `/chat`, а в истории он потом живёт под `/c/<id>`. При смене чата без
+   * перезагрузки старый название ещё висит в шапке, поэтому добавлено правило
+   * «первый чат списка, если адрес страницы — общий /chat».
+   */
+  function chatFromListAt(source, paths) {
+    if (!source) return '';
     try {
-      var data = JSON.parse(raw);
+      var data = JSON.parse(source);
       var list = data && data.chats;
       if (!list || !list.length) return '';
-      var here = (location.pathname || '').replace(/\/+$/, '');
-      for (var i = 0; i < list.length; i++) {
-        var path = String(list[i].href || '').replace(/^https?:\/\/[^/]+/, '').replace(/\/+$/, '');
-        if (path && path === here) return normalize(list[i].title);
+      var here = (location.pathname || '').replace(/\/+$/, '') || '/';
+      var wanted = paths && paths.length ? paths : [here];
+      for (var w = 0; w < wanted.length; w++) {
+        for (var i = 0; i < list.length; i++) {
+          var path = String(list[i].href || '').replace(/^https?:\/\/[^/]+/, '').replace(/\/+$/, '');
+          if (path && path === wanted[w]) return normalize(list[i].title);
+        }
       }
+      // Новый чат: адрес ещё общий, а в истории он уже первый — берём его название,
+      // иначе в шапке останется имя прошлого чата.
+      if ((here === '/chat' || here === '/') && list[0]) return normalize(list[0].title);
     } catch (error) {
       return '';
     }
     return '';
   }
 
+  /** Чат, в котором сейчас пользователь: путь страницы сравниваем со списком панели. */
+  function chatFromList() {
+    if (!window.__arenaChats) return '';
+    return chatFromListAt(window.__arenaChats(), null);
+  }
+
+  /**
+   * Кэш последнего известного названия и его чата.
+   *
+   * Сайт на время перерисовки шапки и подгрузки списка оставляет пустоту — раньше это
+   * уходило в приложение как пустая строка, и название «слетало». Теперь пустое значение
+   * для того же чата не отправляется, а для нового чата берётся из списка.
+   */
+  var KNOWN = { path: '', title: '', at: 0 };
+
+  /** Приложение может сообщить название раньше сайта: например, из списка чатов. */
+  window.__arenaRememberTitle = function (path, title) {
+    var clean = normalize(title);
+    if (!path || !clean) return false;
+    KNOWN = { path: String(path), title: clean, at: Date.now() };
+    if (typeof window.ArenaAndroid === 'object' && window.ArenaAndroid &&
+        typeof window.ArenaAndroid.setChatTitle === 'function') {
+      window.ArenaAndroid.setChatTitle(clean);
+    }
+    return true;
+  };
+
   /**
    * Название открытого чата прямо сейчас — без ожидания наблюдателя.
    * Приложение спрашивает его при каждом переходе между чатами.
    */
+  function currentPath() {
+    return (location.pathname || '/').replace(/\/+$/, '') || '/';
+  }
+
   function currentTitle() {
+    var path = currentPath();
+    // Новый чат открыт на общем адресе /chat: имя в шапке может быть от прошлого чата,
+    // поэтому сначала список истории (он обновляется сайтом) и только потом шапка.
+    var narrow = path === '/chat' || path === '/';
+    var fromList = narrow ? chatFromList() : '';
+    if (fromList) return fromList;
+
     var fromHeader = titleFromHeader();
     if (fromHeader) return fromHeader;
-    // Шапку сайт может перерисовать — тогда название берём из списка чатов боковой панели
-    // (совпавший путь) и лишь затем из заголовка страницы.
-    var fromList = chatFromList();
-    if (fromList) return fromList;
+
+    var fromListAgain = narrow ? '' : chatFromList();
+    if (fromListAgain) return fromListAgain;
+
     var fromPage = titleFromPage();
     if (fromPage) return fromPage;
+
+    // Кэш помогает только для своего чата: чужое название в шапке хуже пустого.
+    if (KNOWN.title && KNOWN.path === path && Date.now() - KNOWN.at < 10 * 60 * 1000) {
+      return KNOWN.title;
+    }
     return normalize(document.title);
   }
 
@@ -313,7 +367,11 @@
     var title = currentTitle();
     if (title === lastTitle) return;
     if (!bridge || typeof bridge.setChatTitle !== 'function') return;
+    // Пустое значение приходит, пока сайт перерисовывает шапку. Приложению оно не нужно:
+    // там уже может быть верное имя — не затираем его.
+    if (!title) return;
     lastTitle = title;
+    KNOWN = { path: currentPath(), title: title, at: Date.now() };
     bridge.setChatTitle(title);
   }
 

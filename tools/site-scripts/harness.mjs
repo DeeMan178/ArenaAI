@@ -69,6 +69,11 @@ check('actions: no own sidebar controls', ['arena-more-toggle', 'arena-pinned-bl
 check('actions: no pin items in menu', ['Закрепить', 'Открепить'].every((s) => !has(actions, s)));
 check('actions: rename/delete report menu', has(actions, 'report(\'rename\'') && has(actions, 'report(\'delete\''));
 check('title: bridge title now', has(viewModel, 'val TITLE_NOW_JS') && has(viewModel, 'fun refreshChatTitle()'));
+check('title: keeps name on navigation',
+  has(viewModel, 'fallback.ifBlank { it.chatTitle }') && has(viewModel, 'hintTitleFromChats(url)') &&
+  has(viewModel, 'listOf(90L, 260L, 600L, 1200L, 2200L)'));
+check('title: page cache guards empty', has(title, 'window.__arenaRememberTitle') &&
+  has(title, 'if (!title) return;') && has(title, 'var KNOWN = {'));
 check('title: no stale default for a chat', has(viewModel, 'path.startsWith("/chat/") -> NO_CHAT_TITLE'));
 // Закрепления сайта убраны полностью: ни хранилища, ни пунктов меню.
 check('pins: removed', !has(viewModel, 'pinnedRepository') && !has(viewModel, 'togglePin') &&
@@ -283,6 +288,38 @@ if (!jsdom) {
     header.innerHTML = saved;
     doc.title = 'Мой чат | Arena AI';
     check('dom: title fallback via chat list', fallback === 'Первый чат', String(fallback));
+  }
+
+  // Пустая шапка во время перерисовки не должна затирать известное название.
+  {
+    const header = doc.querySelector('div.grid.min-h-14');
+    const saved = header.innerHTML;
+    const before = bridgeCalls.filter(([k]) => k === 'title').length;
+    header.innerHTML = '';
+    win.__arenaChats = () => JSON.stringify({ title: '', chats: [] });
+    win.__arenaChatTitleNow();
+    await new Promise((r) => setTimeout(r, 150));
+    const after = bridgeCalls.filter(([k]) => k === 'title').length;
+    check('dom: empty header keeps title', after === before, `вызовов: ${after - before}`);
+    header.innerHTML = saved;
+  }
+
+  // Новый чат на общем /chat: имя берём из истории, а не из шапки прошлого чата.
+  {
+    const dom2 = new jsdom.JSDOM(`<!doctype html><html><head><title>Arena AI</title></head><body>
+      <div class="grid min-h-14"><h2>Старый чат</h2></div>
+      </body></html>`, { pretendToBeVisual: true, runScripts: 'outside-only', url: 'https://arena.ai/chat' });
+    const w2 = dom2.window;
+    w2.ArenaAndroid = { setChatTitle: () => {}, setWorkspaceAvailable: () => {}, chats: () => {} };
+    w2.eval(selectors);
+    w2.eval(title);
+    w2.__arenaChats = () => JSON.stringify({ title: '', chats: [
+      { title: 'Свежий чат', href: '/c/42' },
+      { title: 'Старый чат', href: '/c/7' },
+    ] });
+    check('dom: new chat takes name from history', w2.__arenaChatTitleNow() === 'Свежий чат',
+      w2.__arenaChatTitleNow());
+    dom2.window.close();
   }
 
   // ---------- Настройки прокрутки применяются на ходу ----------
