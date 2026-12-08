@@ -18,6 +18,7 @@ import ai.arena.app.presentation.theme.TextPrimary
 import ai.arena.app.presentation.theme.TextSecondary
 import ai.arena.app.presentation.theme.TextTertiary
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -133,7 +135,7 @@ fun SettingsRoute(
                                 }
                             },
                         )
-                        Spacer(Modifier.height = 4.dp)
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (settings.workMode == WorkMode.SITE) {
                                 "Главный экран — сайт Arena AI: чаты, выбор моделей, картинки и видео, " +
