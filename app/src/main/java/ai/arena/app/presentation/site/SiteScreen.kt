@@ -54,7 +54,6 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.AlertDialog
@@ -338,10 +337,6 @@ fun SiteRoute(
                         appMenuExpanded = false
                         showDiagnostics = true
                     },
-                    onScrollToAnswer = {
-                        appMenuExpanded = false
-                        siteViewModel.scrollToAnswerStart()
-                    },
                 )
 
                 if (ui.loading && !ui.firstLoad) {
@@ -374,12 +369,11 @@ fun SiteRoute(
                             onOpenInBrowser = { openUrl(context, ui.url) },
                         )
                     }
-                    // Стрелки навигации: живут в приложении, а не в странице, поэтому
-                    // не зависят от разметки сайта и не перекрывают текст ответа.
+                    // Стрелка вниз: живёт в приложении, а не в странице, поэтому не зависит
+                    // от разметки сайта. Стрелки вверх нет: она не помогала — к началу
+                    // ответа экран перематывается сам и по нажатию на название чата.
                     ScrollNavButtons(
-                        canScrollUp = ui.canScrollUp,
                         canScrollDown = ui.canScrollDown,
-                        onUp = siteViewModel::scrollToAnswerStart,
                         onDown = siteViewModel::scrollToEnd,
                     )
                 }
@@ -691,30 +685,15 @@ private fun PopupOverlay(
 }
 
 /**
- * Плавающие стрелки у правого края поверх сайта: вверх — к началу ответа (повторные
- * нажатия ведут выше), вниз — к концу чата. Полупрозрачные и с мягкой тенью, чтобы
- * не мешать читать; появляются только когда листать действительно есть куда.
+ * Плавающая стрелка вниз у правого края поверх сайта: к концу переписки. Полупрозрачная,
+ * с мягкой тенью, чтобы не мешать читать; появляется только когда листать есть куда.
  */
 @Composable
 private fun ScrollNavButtons(
-    canScrollUp: Boolean,
     canScrollDown: Boolean,
-    onUp: () -> Unit,
     onDown: () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        // Вверх: к началу ответа, повторные нажатия ведут выше.
-        NavArrow(
-            icon = Icons.Outlined.KeyboardArrowUp,
-            label = "К началу ответа",
-            visible = canScrollUp,
-            onClick = onUp,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 10.dp, end = 8.dp),
-        )
-        // Вниз: к концу переписки, как кнопка сайта. Появляется только когда есть
-        // куда листать — и на странице чата, и в режиме «агент».
         NavArrow(
             icon = Icons.Outlined.KeyboardArrowDown,
             label = "В конец чата",

@@ -499,8 +499,10 @@ fun SettingsRoute(
                             checked = settings.speakResponses,
                             onCheckedChange = { value -> viewModel.updateSettings { it.copy(speakResponses = value) } },
                         )
+                        // Пояснение под тумблером: иначе непонятно, что именно меняется.
                         SwitchRow(
                             label = "В чате перематывать к началу ответа",
+                            hint = "Выключено — экран остаётся там, где вы его оставили",
                             checked = settings.autoScrollToAnswer,
                             onCheckedChange = { value ->
                                 viewModel.updateSettings { it.copy(autoScrollToAnswer = value) }
@@ -508,6 +510,7 @@ fun SettingsRoute(
                         )
                         SwitchRow(
                             label = "В режиме «агент» держать экран у последнего сообщения",
+                            hint = "Выключено — экран не дёргается, пока агент печатает",
                             checked = settings.followAgentOutput,
                             onCheckedChange = { value ->
                                 viewModel.updateSettings { it.copy(followAgentOutput = value) }
@@ -778,19 +781,32 @@ private fun SliderRow(
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    hint: String? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = TextSecondary,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = TextSecondary,
+            )
+            if (hint != null) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextTertiary,
+                )
+            }
+        }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,

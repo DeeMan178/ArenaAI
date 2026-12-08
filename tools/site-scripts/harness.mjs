@@ -48,9 +48,11 @@ check('css palette', ['--surface-primary: 240 3% 8%', '--surface-secondary: 210 
 check('css hides only tertiary prompt text',
   skinCss.split('display: none').length - 1 === 1 && has(skinCss, 'span.text-text-tertiary') &&
   !has(skinCss, 'div.grid.min-h-14 {') && !has(skinCss, 'form.relative.w-full {\n  display: none'));
-check('compose arrows', ['ScrollNavButtons(', 'NavArrow(', 'KeyboardArrowUp', 'KeyboardArrowDown',
-  'canScrollDown = ui.canScrollDown', 'Alignment.BottomEnd', '0x8C202124', 'animateFloatAsState',
-  'Alignment.TopEnd'].every((s) => has(screen, s)));
+// Стрелка вверх убрана: осталась только «вниз», и в разметке нет верхней стрелки.
+check('compose arrows', ['ScrollNavButtons(', 'NavArrow(', 'KeyboardArrowDown',
+  'canScrollDown = ui.canScrollDown', 'Alignment.BottomEnd', '0x8C202124', 'animateFloatAsState']
+  .every((s) => has(screen, s)) && !has(screen, 'KeyboardArrowUp') && !has(screen, 'ScrollToAnswer')
+  && !has(screen, 'canScrollUp'));
 check('scroll state bridge', ['window.__arenaScrollState', 'SCROLL_STATE_JS', 'fun setScrollState(',
   'fun startScrollWatcher()', 'canScrollDown'].every((s) => has(skin, s) || has(viewModel, s)));
 check('actions: script shape', ['window.__arenaSiteActions', 'function openRename()', 'function openDelete()',
@@ -105,8 +107,16 @@ check('top bar labels', ['Переименовать или удалить', 'У
   'Обновить страницу'].every((s) => has(topBar, s)));
 
 // SiteAnswerTest
-check('answer scroll', ['__arenaScrollToAnswer', '__arenaResetAutoScroll', 'STOP_TEXT', 'scrollToMessageTop',
-  'window.__arenaAutoScroll === false'].every((s) => has(skin, s)));
+check('answer scroll', ['__arenaResetAutoScroll', 'STOP_TEXT', 'scrollToMessageTop',
+  'if (!BEHAVIOR.autoScroll) return;'].every((s) => has(skin, s)));
+// Стрелка вверх убрана: скрипт больше не отдаёт ручной подъём в навигацию приложения.
+check('up arrow removed', !has(skin, '__arenaScrollToAnswer') &&
+  !has(screen, 'К началу ответа') && !has(viewModel, 'scrollToAnswerStart'));
+// Настройки прокрутки применяются на ходу, без перезагрузки страницы.
+check('behavior live', ['function applyScrollBehavior(', 'window.__arenaSetBehavior', 'var BEHAVIOR = {',
+  'if (!BEHAVIOR.autoScroll) return;'].every((s) => has(skin, s)));
+check('behavior bridge', has(viewModel, 'fun pushBehaviorToPage(') && has(viewModel, 'BEHAVIOR_JS(') &&
+  has(viewModel, 'pushBehaviorToPage(toAnswer, followAgent)'));
 check('chats bridge', ["report('title'", '__arenaChats', 'ArenaAndroid.chats'].every((s) => has(skin, s)));
 
 // SiteSelectorsTest — статическая часть (поведение проверяется ниже в DOM)
@@ -246,10 +256,10 @@ if (!jsdom) {
   check('dom: skin applied', !!doc.getElementById('arena-gemini-skin'));
   check('dom: login button marked', !!doc.querySelector('[data-arena-role="login"]'));
   check('dom: user bubble decorated', !!doc.querySelector('.arena-gemini-user-bubble, p.max-w-prose'));
-  // Перемотка к началу ответа и вниз не должны падать на живой странице.
+  // Перемотка вниз не должна падать на живой странице; ручного подъёма больше нет.
   check('dom: scroll API safe', typeof win.__arenaScrollToEnd === 'function' &&
-    typeof win.__arenaScrollToAnswer === 'function');
-  try { win.__arenaScrollToEnd(); win.__arenaScrollToAnswer(); pass++; }
+    typeof win.__arenaScrollToAnswer === 'undefined');
+  try { win.__arenaScrollToEnd(); pass++; }
   catch (e) { failures.push('dom: scroll API throws — ' + e.message); }
   // Запасной путь заголовка: шапку сайт перерисовал (названия в ней нет) — имя берём
   // из списка чатов боковой панели по совпавшему пути.
@@ -267,6 +277,28 @@ if (!jsdom) {
     header.innerHTML = saved;
     doc.title = 'Мой чат | Arena AI';
     check('dom: title fallback via chat list', fallback === 'Первый чат', String(fallback));
+  }
+
+  // ---------- Настройки прокрутки применяются на ходу ----------
+  {
+    check('dom: behavior api', typeof win.__arenaSetBehavior === 'function');
+    const applied = win.__arenaSetBehavior(false, false);
+    check('dom: behavior off applied', applied === 'false,false', String(applied));
+    check('dom: behavior reflects off',
+      win.__arenaAutoScroll === false && win.__arenaFollowAgent === false);
+    win.__arenaSetBehavior(true, true);
+    check('dom: behavior on applied',
+      win.__arenaAutoScroll === true && win.__arenaFollowAgent === true);
+    // Пока агент работает и «держать внизу» выключено, экран не дёргается.
+    win.__arenaSetBehavior(true, false);
+    let moved = 0;
+    const spy = () => { moved++; };
+    const real = win.__arenaScrollToEnd;
+    win.__arenaScrollToEnd = function () { spy(); return real ? real.apply(win, arguments) : 0; };
+    for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 950));
+    win.__arenaScrollToEnd = real;
+    check('dom: agent bottom honours toggle', moved === 0, `движений: ${moved}`);
+    win.__arenaSetBehavior(true, true);
   }
 
   // ---------- Скрипт действий: сворачивание «Ещё», без правок панели ----------

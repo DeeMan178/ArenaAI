@@ -828,20 +828,49 @@
 
   var GEN = { active: false, startedAt: 0, finishedAt: 0, timer: null };
 
+  /**
+   * Поведение прокрутки из настроек приложения.
+   *
+   * Значения приходят из приложения при каждой загрузке страницы и — отдельно — при
+   * каждом переключении тумблера. Раньше они выставлялись только при загрузке, поэтому
+   * настройка «не работала», пока не откроешь чат заново.
+   */
+  var BEHAVIOR = { autoScroll: true, followAgent: true };
+
+  function applyScrollBehavior(autoScroll, followAgent) {
+    if (typeof autoScroll === 'boolean') BEHAVIOR.autoScroll = autoScroll;
+    if (typeof followAgent === 'boolean') BEHAVIOR.followAgent = followAgent;
+    window.__arenaAutoScroll = BEHAVIOR.autoScroll;
+    window.__arenaFollowAgent = BEHAVIOR.followAgent;
+    if (window.__arenaDiagnostics && typeof window.__arenaDiagnostics.behavior === 'function') {
+      window.__arenaDiagnostics.behavior();
+    }
+    return BEHAVIOR.autoScroll + ',' + BEHAVIOR.followAgent;
+  }
+
+  // Приложение обновляет настройки этим вызовом: перезагрузка страницы не нужна.
+  window.__arenaSetBehavior = applyScrollBehavior;
+  applyScrollBehavior(window.__arenaAutoScroll, window.__arenaFollowAgent);
+
   function generationFinished() {
     GEN.active = false;
     GEN.finishedAt = Date.now();
     if (GEN.timer) clearTimeout(GEN.timer);
-    // Автоскролл можно выключить в настройках приложения.
-    if (window.__arenaAutoScroll === false) return;
+    // Автоскролл можно выключить в настройках приложения: тогда экран не двигается.
+    if (!BEHAVIOR.autoScroll) return;
     // Даём сайту дописать разметку и перемонтировать последнее сообщение.
     GEN.timer = setTimeout(function () {
       GEN.timer = null;
+      // Настройки могли переключить, пока шёл ответ: читаем их в момент срабатывания.
+      if (!BEHAVIOR.autoScroll) return;
       // Режим «агент»: ответы идут непрерывно, важнее видеть последний — держим низ.
-      if (isAgentMode() && window.__arenaFollowAgent !== false) {
+      if (isAgentMode() && BEHAVIOR.followAgent) {
         window.__arenaScrollToEnd();
         return;
       }
+      // Обычный чат: если короткий ответ целиком влез на экран — низ совпадает с началом
+      // ответа, подниматься некуда и незачем.
+      if (scrollRemaining() <= 8) return;
       setAutoScrolling(true);
       resetAscent();
       var moved = ascendToAnswer();
@@ -1012,7 +1041,8 @@
     return scrollRemaining() > 2 || target > 0;
   }
 
-  window.__arenaScrollToAnswer = ascendToAnswer;
+  // Ручного подъёма больше нет: стрелка вверх убрана как неэффективная. Подъём к началу
+  // ответа делает сам скрипт после генерации, когда включён автоскролл.
   window.__arenaResetAscent = resetAscent;
 
   /** Вниз к концу чата: к последнему сообщению и самому низу полосы прокрутки. */
@@ -1169,7 +1199,7 @@
    * новому сообщению — не нужно постоянно прокручивать вручную.
    */
   function keepAgentBottom() {
-    if (window.__arenaFollowAgent === false) return;
+    if (!BEHAVIOR.followAgent) return;
     if (!isAgentMode() || !GEN.active) return;
     window.__arenaScrollToEnd();
   }

@@ -96,7 +96,6 @@ data class SiteUiState(
     /** Внизу страницы есть непрочитанное — показываем стрелку «вниз». */
     val canScrollDown: Boolean = false,
     /** Выше есть что смотреть — показываем стрелку «вверх». */
-    val canScrollUp: Boolean = false,
     /** Google отказал во входе из встроенного браузера. */
     val googleBlocked: Boolean = false,
     val notice: String? = null,
@@ -195,18 +194,30 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
         observeBehavior()
     }
-    /** Настройки поведения страницы: автоскролл к ответу и режим «агент». */
+    /**
+     * Настройки поведения страницы: автоскролл к ответу и режим «агент».
+     *
+     * Раньше они только запоминались и применялись при следующей загрузке страницы —
+     * поэтому переключение тумблера «ничего не меняло». Теперь каждое изменение сразу
+     * уходит в открытую страницу: перезагружать чат не нужно.
+     */
     private fun observeBehavior() {
         launchSafely {
-            // Настройка автоскролла применяется при следующей загрузке страницы.
             settingsRepository.settings
                 .map { it.autoScrollToAnswer to it.followAgentOutput }
                 .distinctUntilChanged()
                 .collect { (toAnswer, followAgent) ->
                     autoScrollToAnswer = toAnswer
                     followAgentOutput = followAgent
+                    pushBehaviorToPage(toAnswer, followAgent)
                 }
         }
+    }
+
+    /** Передаёт настройки прокрутки в страницу: действует и на чат, и на режим «агент». */
+    private fun pushBehaviorToPage(autoScroll: Boolean, followAgent: Boolean) {
+        val view = webView ?: return
+        view.evaluateJavascript(BEHAVIOR_JS(autoScroll, followAgent), null)
     }
 
     /** Создаёт WebView один раз; повторные вызовы возвращают тот же экземпляр. */
@@ -245,16 +256,6 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         SiteInfoParser.absoluteUrl(chat.href)?.let(::open)
     }
 
-    /** Перемотка к началу ответа; повторные вызовы поднимают на ответ выше. */
-    fun scrollToAnswerStart() {
-        val view = webView ?: return
-        view.evaluateJavascript(
-            "window.__arenaScrollToAnswer ? String(window.__arenaScrollToAnswer()) : 'nostart'",
-        ) { _ ->
-            // В начале чата подъём невозможен — просто ничего не происходит, без уведомлений.
-        }
-    }
-
     /** Вниз к концу чата — как кнопка сайта: доводит до самого низа. */
     fun scrollToEnd() {
         val view = webView ?: return
@@ -280,7 +281,6 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                 val state = JSONObject(json)
                 setScrollState(
                     canScrollDown = state.optBoolean("down", false),
-                    canScrollUp = state.optBoolean("up", false),
                 )
             }
         }
@@ -539,6 +539,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             }
             if (isArenaHost(url)) {
                 injectScripts(view)
+                view.evaluateJavascript(BEHAVIOR_JS(autoScrollToAnswer, followAgentOutput), null)
                 view.evaluateJavascript(arenaReadyJs(autoScrollToAnswer, followAgentOutput), null)
                 // Сайт мог открыть чат без перезагрузки: спрашиваем название сразу,
                 // не дожидаясь наблюдателя — иначе в шапке висит «Новый чат».
@@ -802,12 +803,12 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
     }
 
-    private fun setScrollState(canScrollDown: Boolean, canScrollUp: Boolean) {
+    private fun setScrollState(canScrollDown: Boolean) {
         _ui.update { state ->
-            if (state.canScrollDown == canScrollDown && state.canScrollUp == canScrollUp) {
+            if (state.canScrollDown == canScrollDown) {
                 state
             } else {
-                state.copy(canScrollDown = canScrollDown, canScrollUp = canScrollUp)
+                state.copy(canScrollDown = canScrollDown)
             }
         }
     }
@@ -940,8 +941,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                         }
                         if (scrollInfo.isNotBlank()) {
                             append("\n\nНавигация: ").append(scrollInfo)
-                                .append("\nСтрелки: вниз=").append(_ui.value.canScrollDown)
-                                .append(", вверх=").append(_ui.value.canScrollUp)
+                                .append("\nСтрелка: вниз=").append(_ui.value.canScrollDown)
                         }
                         append("\n\nВерсия Android: ").append(Build.VERSION.RELEASE)
                         append(", WebView: ").append(webViewVersion(view))
@@ -1170,7 +1170,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         private val onChatTitle: (String) -> Unit,
         private val onWorkspaceAvailable: (Boolean) -> Unit,
         private val onChats: (String) -> Unit,
-        private val onScrollState: (Boolean, Boolean) -> Unit,
+        private val onScrollState: (Boolean) -> Unit,
     ) {
         private var name = "arena-file"
         private var mime = "application/octet-stream"
@@ -1243,7 +1243,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         /** Есть ли куда листать вниз и вверх: от этого зависят плавающие стрелки. */
         @JavascriptInterface
         fun setScrollState(canScrollDown: Boolean, canScrollUp: Boolean) =
-            onScrollState(canScrollDown, canScrollUp)
+            onScrollState(canScrollDown)
 
         private fun fail() {
             reset()
@@ -1296,6 +1296,21 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
          * Выполняется после загрузки страницы Arena AI: после перехода в другой чат сторожи
          * автоскролла начинают с чистого листа, а автоскролл включается по настройке.
          */
+        /**
+         * Настройки прокрутки для открытой страницы. `__arenaSetBehavior` есть в скрипте
+         * оформления, но вызов выдерживает и его отсутствие (оформление выключено).
+         */
+        fun BEHAVIOR_JS(autoScroll: Boolean, followAgent: Boolean): String = """
+            (function () {
+              window.__arenaAutoScroll = $autoScroll;
+              window.__arenaFollowAgent = $followAgent;
+              if (typeof window.__arenaSetBehavior === 'function') {
+                return window.__arenaSetBehavior($autoScroll, $followAgent);
+              }
+              return 'no-skin';
+            })();
+        """.trimIndent()
+
         fun arenaReadyJs(autoScroll: Boolean, followAgent: Boolean = true): String = """
             (function () {
               if (typeof window.__arenaResetAutoScroll === 'function') window.__arenaResetAutoScroll();

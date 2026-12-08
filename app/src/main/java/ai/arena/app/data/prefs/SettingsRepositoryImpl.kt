@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -30,6 +32,8 @@ class SettingsRepositoryImpl(
     context: Context,
     private val secureKeyStore: SecureKeyStore,
     private val json: Json,
+    /** Мьютекс: два экрана не должны перезаписывать настройки друг друга. */
+    private val writeLock: Mutex = Mutex(),
 ) : SettingsRepository {
 
     private val dataStore = context.settingsDataStore
@@ -42,9 +46,11 @@ class SettingsRepositoryImpl(
     override suspend fun current(): AppSettings = settings.first()
 
     override suspend fun update(transform: (AppSettings) -> AppSettings) {
-        dataStore.edit { prefs ->
-            val next = transform(decode(prefs[KEY_SETTINGS]))
-            prefs[KEY_SETTINGS] = json.encodeToString(next)
+        writeLock.withLock {
+            dataStore.edit { prefs ->
+                val next = transform(decode(prefs[KEY_SETTINGS]))
+                prefs[KEY_SETTINGS] = json.encodeToString(next)
+            }
         }
     }
 

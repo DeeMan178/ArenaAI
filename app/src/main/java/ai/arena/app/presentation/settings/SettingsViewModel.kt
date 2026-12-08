@@ -94,8 +94,24 @@ class SettingsViewModel(
         updateConfig { config -> config.copy(headers = parseHeaders(text)) }
     }
 
+    /**
+     * Изменение настроек.
+     *
+     * Правим **актуальное** состояние из хранилища, а не показанную копию: экран настроек
+     * мог быть открыт давно, и его копия не знает о переключениях, сделанных в другом
+     * месте (например, в меню сайта). Иначе такой экран при сохранении откатывал чужие
+     * изменения — тумблеры «не срабатывали».
+     */
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        launchSafely(onError = ::showError) { settingsRepository.update(transform) }
+        launchSafely(onError = ::showError) {
+            val current = settingsRepository.current()
+            val next = transform(current)
+            if (next != current) {
+                // Оптимистично показываем результат: экран не должен ждать записи на диск.
+                _ui.update { it.copy(settings = next) }
+                settingsRepository.update { next }
+            }
+        }
     }
 
     fun toggleKeyVisibility() = _ui.update { it.copy(keyVisible = !it.keyVisible) }

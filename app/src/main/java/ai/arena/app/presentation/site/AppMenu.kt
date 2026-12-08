@@ -17,7 +17,6 @@ import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -48,7 +47,6 @@ internal fun AppMenu(
     onNotebooks: () -> Unit,
     onLogout: () -> Unit,
     onDiagnostics: () -> Unit,
-    onScrollToAnswer: () -> Unit,
 ) {
     Box {
         DropdownMenu(
@@ -68,8 +66,6 @@ internal fun AppMenu(
                 MenuItem(Icons.Outlined.Tune, "Настройки", onSettings)
                 MenuDivider()
             }
-            // После длинного ответа экран остаётся внизу: этот пункт возвращает к его началу.
-            MenuItem(Icons.Outlined.VerticalAlignTop, "К началу ответа", onScrollToAnswer)
             MenuItem(Icons.Outlined.BugReport, "Проверка сайта", onDiagnostics)
             MenuItem(Icons.AutoMirrored.Outlined.Logout, "Выйти из аккаунта", onLogout, tint = AccentBlue)
         }
