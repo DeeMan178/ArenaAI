@@ -508,6 +508,10 @@
     var box = chatBox();
     if (!box) return { nodes: [], how: 'none' };
 
+    // 1. Лента, размеченная как реплики: сообщение пользователя и ответ модели вместе.
+    //    Сайт может отдавать только [data-evaluation-user-message] — это лишь его половина,
+    //    такой список берём, только если он покрывает почти всю переписку.
+    var official = null;
     for (var c = 0; c < TURN_SELECTORS.length; c++) {
       var list = box.querySelectorAll(TURN_SELECTORS[c]);
       if (list.length < 2) continue;
@@ -519,12 +523,21 @@
         filtered.push(node);
       }
       var outer = outerOnly(filtered).filter(hasRealText);
-      if (outer.length >= 2) {
-        return { nodes: outer, how: TURN_SELECTORS[c] + ' (' + outer.length + ')' };
-      }
+      if (outer.length < 2) continue;
+      var info = { nodes: outer, how: TURN_SELECTORS[c] + ' (' + outer.length + ')' };
+      if (c === 0) return info;
+      if (!official) official = info;
     }
 
-    // Запасной путь: лента «одинаковых» по масштабу блоков.
+    // 2. Полная лента: дети одного контейнера, в которых и вопросы, и ответы.
+    var listing = conversationListing(box);
+    if (listing) {
+      // Если «официальный» признак нашёл меньше половины реплик — он покрывает не всё.
+      if (!official || official.nodes.length * 2 < listing.nodes.length) return listing;
+    }
+    if (official) return official;
+
+    // 3. Запасной путь: одинаковые по масштабу крупные блоки.
     var best = [];
     var bestMedian = 0;
     var all = box.querySelectorAll('div, section');
@@ -544,7 +557,6 @@
       if (good < 2 || good < kids.length * 0.9) continue;
       heights.sort(function (x, y) { return x - y; });
       var median = heights[Math.floor(heights.length / 2)];
-      // Сообщения чата крупные; мелкие абзацы под это требование не проходят.
       if (median >= 80 && kids.length > best.length) {
         best = Array.prototype.slice.call(kids, 0, kids.length);
         bestMedian = median;
@@ -554,6 +566,53 @@
       return { nodes: outerOnly(best.filter(hasRealText)), how: 'fallback (медиана ' + bestMedian + ')' };
     }
     return { nodes: [], how: 'none' };
+  }
+
+  /**
+   * Полная переписка: контейнер, среди детей которого есть и сообщения пользователя,
+   * и ответы модели. Ответы распознаются по крупному тексту без атрибута пользователя —
+   * так в ленте оказываются обе стороны диалога, а не только вопросы.
+   */
+  function conversationListing(box) {
+    var best = null;
+    var bestScore = 0;
+    var containers = box.querySelectorAll('div, main, section');
+    for (var i = 0; i < containers.length; i++) {
+      var kids = containers[i].children;
+      if (!kids || kids.length < 2 || kids.length > 400) continue;
+      var turns = 0;
+      var userTurns = 0;
+      var hasAnswers = false;
+      for (var k = 0; k < kids.length; k++) {
+        var kid = kids[k];
+        if (kid.closest('form, nav, aside, header, footer')) continue;
+        var rect = kid.getBoundingClientRect();
+        var text = (kid.innerText || '').replace(/\s+/g, ' ').trim();
+        if (rect.height < 40 || text.length < 4) continue;
+        turns++;
+        if (kid.querySelector('[data-evaluation-user-message]') ||
+            kid.matches('[data-evaluation-user-message]')) {
+          userTurns++;
+        } else if (text.length >= 40) {
+          // Не пользователь, но много текста — это ответ модели.
+          hasAnswers = true;
+        }
+      }
+      if (turns < 2 || !hasAnswers) continue;
+      // Нужны обе стороны: вопросы и ответы.
+      if (userTurns < 1) continue;
+      var score = turns * 100 + (userTurns ? 10 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = Array.prototype.slice.call(kids, 0, kids.length).filter(function (n) {
+          var t = (n.innerText || '').replace(/\s+/g, ' ').trim();
+          return n.getBoundingClientRect().height >= 40 && t.length >= 4 &&
+            !n.closest('form, nav, aside, header, footer');
+        });
+      }
+    }
+    if (!best || best.length < 2) return null;
+    return { nodes: outerOnly(best), how: 'лента диалога (' + best.length + ')' };
   }
 
   function turnNodes() {
@@ -794,30 +853,34 @@
     var fast = now - LAST_ASCEND_AT < 1600;
     LAST_ASCEND_AT = now;
 
-    // Текущая реплика — та, что начинается выше всех, но ещё видна на экране.
-    var current = -1;
-    for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i].getBoundingClientRect().bottom > limit + 20) { current = i; break; }
+    // Все реплики, что начинаются выше экрана, и все, что видеод сверху вниз.
+    // Цель — самая нижняя из полностью видимых: к её началу и ведёт нажатие.
+    var firstVisible = -1;
+    for (var i = nodes.length - 1; i >= 0; i--) {
+      if (nodes[i].getBoundingClientRect().top < limit + 8) { firstVisible = i; break; }
     }
 
     var target;
     if (fast) {
-      // Быстрое повторное нажатие: строго на одну реплику выше.
-      target = current < 0 ? 0 : current - 1;
+      // Быстрое повторное нажатие: строго на реплику выше.
+      target = firstVisible - 1;
     } else {
-      // Обычное нажатие: к началу текущей реплики, если она началась не у самого верха;
-      // иначе — к предыдущей. Так первое нажатие всегда даёт видимый шаг.
-      target = current;
-      if (target >= 0 && nodes[target].getBoundingClientRect().top >= limit - 12) {
-        target -= 1;
-      }
+      // Обычное: к началу реплики, которая сейчас начинается выше всех видимых.
+      target = firstVisible;
+    }
+    // Первое нажатие не должно «топтаться» на месте: если верх уже у края — выше.
+    if (!fast && target >= 0 &&
+        nodes[target].getBoundingClientRect().top >= limit - 12 && target > 0) {
+      target -= 1;
     }
     if (target < 0) target = 0;
     if (!nodes[target]) return false;
-    // Есть ли куда двигаться: в самом начале чата подъём невозможен.
-    var canMove = scrollRemaining() > 2 || target > 0;
+    // Страховка: шаг меньше пятой части экрана не даёт заметного движения.
+    var stepY = nodes[target].getBoundingClientRect().top;
+    if (!fast && stepY > limit - minStep && target > 0) target -= 1;
+
     if (!scrollToMessageTop(nodes[target])) return false;
-    return canMove;
+    return scrollRemaining() > 2 || target > 0;
   }
 
   window.__arenaScrollToAnswer = ascendToAnswer;

@@ -245,13 +245,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         val view = webView ?: return
         view.evaluateJavascript(
             "window.__arenaScrollToAnswer ? String(window.__arenaScrollToAnswer()) : 'nostart'",
-        ) { result ->
-            when {
-                result == null || result.contains("nostart") ->
-                    notify("Страница ещё не готова — попробуйте через секунду")
-                result.contains("false") ->
-                    notify("Выше ответов нет — это начало чата")
-            }
+        ) { _ ->
+            // В начале чата подъём невозможен — просто ничего не происходит, без уведомлений.
         }
     }
 

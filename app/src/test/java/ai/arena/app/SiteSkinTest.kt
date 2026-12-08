@@ -203,6 +203,9 @@ class SiteSkinTest {
     @Test
     fun `answering steps over turns and not over paragraphs`() {
         val source = script.readText()
+        val viewModel = File(
+            "src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt",
+        ).readText()
         // Подъём идёт по репликам диалога, иначе шаг — три строки абзаца.
         assertTrue(source.contains("function turnNodes()"))
         assertTrue(source.contains("var nodes = turnNodes();"))
@@ -211,9 +214,13 @@ class SiteSkinTest {
         // Точные признаки сообщения важнее эвристики.
         assertTrue(source.contains("[data-testid=\"message\"]"))
         assertTrue(source.contains("function turnScan()"))
+        // Лента должна включать обе стороны диалога, а не только сообщения пользователя.
+        assertTrue(source.contains("function conversationListing("))
         assertTrue(source.contains("function turnReport()"))
         // Стрелка одна и только вверх.
         assertTrue(source.contains("up: !atTop()"))
+        // Никаких уведомлений «это верхний ответ».
+        assertFalse(viewModel.contains("Выше ответов нет"))
     }
 
     @Test
@@ -225,6 +232,8 @@ class SiteSkinTest {
         assertTrue(source.contains("requestAnimationFrame(step)"))
         // Один и тот же скан используют стрелка и диагностика.
         assertTrue(source.contains("function turnScan()"))
+        // Лента должна включать обе стороны диалога, а не только сообщения пользователя.
+        assertTrue(source.contains("function conversationListing("))
         assertTrue(source.contains("function turnNodes()"))
         assertTrue(source.contains("turnReport()"))
         assertTrue(source.contains("var TURN_SELECTORS"))
