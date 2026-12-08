@@ -1,3 +1,5 @@
+import com.android.build.api.variant.ResValue
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,15 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
+
+/**
+ * Постоянная подпись для debug и lab сборок: ключ app/arena-debug.p12 (PKCS12).
+ * Пароль у него стандартный («android») и не является секретом — это подпись тестовых
+ * сборок, а не магазинная. Без файла используется стандартная debug-подпись, но тогда
+ * Android не даст обновить ранее установленную лабораторную сборку.
+ */
+val labKeystore = rootProject.file("app/arena-debug.p12")
+val appVersionCode = providers.gradleProperty("appVersionCode").orElse("6").get().toInt()
 
 android {
     namespace = "ai.arena.app"
@@ -14,11 +25,22 @@ android {
         applicationId = "ai.arena.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3.1"
+        versionCode = appVersionCode
+        versionName = "1.4.0"
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        if (labKeystore.isFile) {
+            create("stable") {
+                storeFile = labKeystore
+                storePassword = "android"
+                keyAlias = "arena-debug"
+                keyPassword = "android"
+            }
         }
     }
 
@@ -26,6 +48,19 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (labKeystore.isFile) signingConfig = signingConfigs.getByName("stable")
+        }
+        /**
+         * «Лаборатория»: та же свежая сборка, но с отдельным ID и именем. Ставится рядом
+         * со стабильной версией и не пытается её обновить.
+         */
+        create("lab") {
+            initWith(getByName("debug"))
+            isDebuggable = true
+            applicationIdSuffix = ".lab"
+            versionNameSuffix = "-lab"
+            // Имя в лаунчере («Arena AI Lab») задаётся через resValue ниже.
+            if (labKeystore.isFile) signingConfig = signingConfigs.getByName("stable")
         }
         release {
             isMinifyEnabled = true
@@ -49,6 +84,18 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    // Имя приложения в лаунчере: «-lab» у лаборатории. Строка перекрывает @string/app_name.
+    androidComponents {
+        onVariants(selector().all()) { variant ->
+            if (variant.buildType == "lab") {
+                variant.resValues.put(
+                    variant.makeResValueKey("string", "app_name"),
+                    ResValue("Arena AI Lab", null),
+                )
+            }
+        }
     }
 
     packaging {

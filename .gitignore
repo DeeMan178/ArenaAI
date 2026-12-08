@@ -38,3 +38,6 @@ keystore.properties
 # Secrets — never commit API keys
 secrets.properties
 .env
+
+# Подпись debug/lab сборок (app/arena-debug.p12) лежит в репозитории намеренно:
+# это подпись тестовых сборок с общеизвестным паролем, чтобы обновления ставились поверх.

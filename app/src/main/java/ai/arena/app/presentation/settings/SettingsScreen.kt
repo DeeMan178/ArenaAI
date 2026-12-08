@@ -142,6 +142,9 @@ fun SettingsRoute(
                 }
 
                 item {
+                }
+
+                item {
                     SettingsCard("Подключение") {
                         ProviderType.entries.forEach { type ->
                             ProviderRow(
@@ -422,26 +425,6 @@ fun SettingsRoute(
 
                 item {
                     SettingsCard("Интерфейс") {
-                        var userName by remember(settings.userName) { mutableStateOf(settings.userName) }
-                        ArenaTextField(
-                            value = userName,
-                            onValueChange = { value ->
-                                userName = value
-                                viewModel.updateSettings { it.copy(userName = value) }
-                            },
-                            placeholder = "Имя (для приветствия)",
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        var badge by remember(settings.planBadge) { mutableStateOf(settings.planBadge) }
-                        ArenaTextField(
-                            value = badge,
-                            onValueChange = { value ->
-                                badge = value
-                                viewModel.updateSettings { it.copy(planBadge = value) }
-                            },
-                            placeholder = "Бейдж тарифа (например, PRO)",
-                        )
-                        Spacer(Modifier.height(8.dp))
                         SwitchRow(
                             label = "Отправка по Enter (аппаратная клавиатура)",
                             checked = settings.sendWithEnter,
@@ -451,6 +434,20 @@ fun SettingsRoute(
                             label = "Озвучивать ответы модели",
                             checked = settings.speakResponses,
                             onCheckedChange = { value -> viewModel.updateSettings { it.copy(speakResponses = value) } },
+                        )
+                        SwitchRow(
+                            label = "В чате перематывать к началу ответа",
+                            checked = settings.autoScrollToAnswer,
+                            onCheckedChange = { value ->
+                                viewModel.updateSettings { it.copy(autoScrollToAnswer = value) }
+                            },
+                        )
+                        SwitchRow(
+                            label = "В режиме «агент» держать экран у последнего сообщения",
+                            checked = settings.followAgentOutput,
+                            onCheckedChange = { value ->
+                                viewModel.updateSettings { it.copy(followAgentOutput = value) }
+                            },
                         )
                     }
                 }

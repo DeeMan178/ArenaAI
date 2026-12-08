@@ -88,14 +88,69 @@ class SiteSkinTest {
     }
 
     @Test
-    fun `styles hide only duplicate site chrome`() {
+    fun `styles hide only secondary prompt descriptions`() {
         val css = styles.readText()
-        // Скрываются описания у подсказок на главной, вторая кнопка меню сайта и кнопки входа
-        // в шапке (два правила-дубля); чат, поле ввода и выбор модели остаются.
-        assertEquals(4, css.split("display: none").size - 1)
+        assertEquals(1, css.split("display: none").size - 1)
         assertTrue(css.contains("span.text-text-tertiary"))
-        assertTrue(css.contains("button[data-perf-target=\"sidebar_toggle\"]"))
+        assertFalse(css.contains("div.grid.min-h-14 {"))
         assertFalse(css.contains("form.relative.w-full {\n  display: none"))
+    }
+
+    @Test
+    fun `scroll arrows live in compose and report state from the page`() {
+        val source = script.readText()
+        val screen = File("src/main/java/ai/arena/app/presentation/site/SiteScreen.kt").readText()
+        val viewModel = File(
+            "src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt",
+        ).readText()
+
+        // Кнопки рисует приложение: полупрозрачные, появляются по состоянию со страницы.
+        assertTrue(screen.contains("ScrollNavButtons("))
+        assertTrue(screen.contains("NavArrow("))
+        assertTrue(screen.contains("KeyboardArrowUp"))
+        // Нижняя стрелка есть на всех страницах: и в чате, и в режиме «агент».
+        assertTrue(screen.contains("KeyboardArrowDown"))
+        assertTrue(screen.contains("canScrollDown = ui.canScrollDown"))
+        assertTrue(screen.contains("Alignment.BottomEnd"))
+        assertTrue(screen.contains("0x8C202124"))
+        // Прозрачность плавно меняется, а не прыгает.
+        assertTrue(screen.contains("animateFloatAsState"))
+        // Страница отдаёт состояние, приложение опрашивает его само (мост не обязателен).
+        assertTrue(source.contains("window.__arenaScrollState"))
+        assertTrue(viewModel.contains("fun setScrollState("))
+        assertTrue(viewModel.contains("SCROLL_STATE_JS"))
+        assertTrue(viewModel.contains("fun startScrollWatcher()"))
+        assertTrue(viewModel.contains("canScrollDown"))
+        // Стрелка в правом верхнем углу под шапкой.
+        assertTrue(screen.contains("Alignment.TopEnd"))
+        // Подъём по ответам и прыжок вниз остались в странице.
+        assertTrue(source.contains("function ascendToAnswer()"))
+        assertTrue(source.contains("window.__arenaScrollToEnd"))
+        assertTrue(source.contains("function scrollToMessageTop("))
+    }
+
+    @Test
+    fun `message lookup does not depend on one outdated selector`() {
+        val source = script.readText()
+        assertTrue(source.contains("var TURN_SELECTORS"))
+        assertTrue(source.contains("[data-message-author-role]"))
+        assertTrue(source.contains("function chatScroller()"))
+        assertTrue(source.contains("function scrollContainers(node)"))
+        assertTrue(source.contains("window.__arenaScrollInfo"))
+    }
+
+    @Test
+    fun `agent mode follows the last message instead of scrolling to answer`() {
+        val source = script.readText()
+        val viewModel = File(
+            "src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt",
+        ).readText()
+        assertTrue(source.contains("function isAgentMode()"))
+        assertTrue(source.contains("path === '/agent'"))
+        assertTrue(source.contains("window.__arenaFollowAgent"))
+        assertTrue(source.contains("function keepAgentBottom()"))
+        assertTrue(viewModel.contains("followAgentOutput"))
+        assertTrue(viewModel.contains("__arenaFollowAgent"))
     }
 
     @Test
@@ -120,5 +175,70 @@ class SiteSkinTest {
         assertTrue(bar.contains("Меню сайта"))
         assertTrue(bar.contains("Меню Arena AI"))
         assertEquals(1, bar.split("height(44.dp)").size - 1)
+    }
+
+    @Test
+    fun `every helper the skin calls is defined`() {
+        val source = script.readText()
+        val defined = Regex("""function\s+([A-Za-z_$][\w$]*)\s*\(\s*""")
+            .findAll(source).map { it.groupValues[1] }.toSet()
+        // Функции, потерянные при правках, дают «Script error» каждые полсекунды.
+        listOf(
+            "stopButton",
+            "setAutoScrolling",
+            "isAgentMode",
+            "keepAgentBottom",
+            "chatScroller",
+            "scrollRemaining",
+            "atTop",
+            "visibleTop",
+            "turnNodes",
+            "outerOnly",
+            "ascendToAnswer",
+            "resetAscent",
+            "readTitle",
+        ).forEach { name ->
+            assertTrue("В скине нет функции $name", name in defined)
+        }
+    }
+
+    @Test
+    fun `answering steps over turns and not over paragraphs`() {
+        val source = script.readText()
+        val viewModel = File(
+            "src/main/java/ai/arena/app/presentation/site/SiteViewModel.kt",
+        ).readText()
+        // Подъём идёт по репликам диалога, иначе шаг — три строки абзаца.
+        assertTrue(source.contains("function turnNodes()"))
+        assertTrue(source.contains("var nodes = turnNodes();"))
+        // Шаг подъёма — не меньше пятой части экрана, иначе «по строчке».
+        assertTrue(source.contains("var minStep = Math.max(120, window.innerHeight * 0.2)"))
+        // Точные признаки сообщения важнее эвристики.
+        assertTrue(source.contains("[data-testid=\"message\"]"))
+        assertTrue(source.contains("function turnScan()"))
+        // Лента должна включать обе стороны диалога, а не только сообщения пользователя.
+        assertTrue(source.contains("function conversationListing("))
+        assertTrue(source.contains("function turnReport()"))
+        // Стрелка вниз доступна при любой прокрутке, а не только больше 120 px.
+        assertTrue(source.contains("down: scrollRemaining() > 8"))
+        assertTrue(source.contains("up: !atTop()"))
+        // Никаких уведомлений «это верхний ответ».
+        assertFalse(viewModel.contains("Выше ответов нет"))
+    }
+
+    @Test
+    fun `scrolling is smooth and message list has one source of truth`() {
+        val source = script.readText()
+        // Плавный скролл: свой аниматор, а не рывок.
+        assertTrue(source.contains("function animateScroll("))
+        assertTrue(source.contains("function easeOut(t)"))
+        assertTrue(source.contains("requestAnimationFrame(step)"))
+        // Один и тот же скан используют стрелка и диагностика.
+        assertTrue(source.contains("function turnScan()"))
+        // Лента должна включать обе стороны диалога, а не только сообщения пользователя.
+        assertTrue(source.contains("function conversationListing("))
+        assertTrue(source.contains("function turnNodes()"))
+        assertTrue(source.contains("turnReport()"))
+        assertTrue(source.contains("var TURN_SELECTORS"))
     }
 }

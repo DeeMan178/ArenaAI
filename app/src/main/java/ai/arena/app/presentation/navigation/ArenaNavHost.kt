@@ -112,6 +112,7 @@ fun ArenaNavHost(container: AppContainer) {
                 notebooksViewModel = notebooksViewModel,
                 navController = navController,
                 onStartArenaLogin = arenaLoginViewModel::start,
+                autoScrollToAnswer = settingsUi.settings.autoScrollToAnswer,
             )
         }
         composable(Routes.NOTEBOOKS) {

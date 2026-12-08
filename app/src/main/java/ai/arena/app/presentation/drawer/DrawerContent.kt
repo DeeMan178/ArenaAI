@@ -3,7 +3,6 @@ package ai.arena.app.presentation.drawer
 import ai.arena.app.domain.model.Chat
 import ai.arena.app.domain.model.Notebook
 import ai.arena.app.presentation.components.ArenaTextField
-import ai.arena.app.presentation.components.PlanBadge
 import ai.arena.app.presentation.components.SectionTitle
 import ai.arena.app.presentation.components.UserAvatar
 import ai.arena.app.presentation.navigation.Routes
@@ -336,18 +335,16 @@ fun DrawerContent(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            UserAvatar(name = state.userName, size = 40.dp)
+            UserAvatar(name = "Пользователь", size = 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = state.userName.ifBlank { "Пользователь" },
+                    text = "Пользователь",
                     style = MaterialTheme.typography.titleSmall,
                     color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(3.dp))
-                PlanBadge(state.planBadge)
             }
             IconButton(onClick = onOpenSettings) {
                 Icon(

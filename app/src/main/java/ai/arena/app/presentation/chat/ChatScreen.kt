@@ -114,6 +114,7 @@ fun ChatRoute(
     notebooksViewModel: NotebooksViewModel,
     navController: NavHostController,
     onStartArenaLogin: () -> Unit,
+    autoScrollToAnswer: Boolean = true,
 ) {
     val ui by chatViewModel.ui.collectAsStateWithLifecycle()
     val messages by chatViewModel.messages.collectAsStateWithLifecycle()
@@ -241,6 +242,7 @@ fun ChatRoute(
             onConfigureModels = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
             onToggleTemporary = chatViewModel::toggleTemporary,
             onProfileClick = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
+            autoScrollToAnswer = autoScrollToAnswer,
             onInputChange = chatViewModel::updateInput,
             onSend = chatViewModel::send,
             onStop = chatViewModel::stop,
@@ -338,6 +340,7 @@ fun ChatScreen(
     onOpenArenaSite: () -> Unit,
     onStartArenaLogin: () -> Unit,
     onDismissNeedsApiKey: () -> Unit,
+    autoScrollToAnswer: Boolean = true,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -373,6 +376,20 @@ fun ChatScreen(
         previousSize = messages.size
     }
 
+    // Ответ готов — перематываем к его началу, чтобы читать с первой строки.
+    val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT }
+    var wasStreaming by remember { mutableStateOf(ui.isStreaming) }
+    LaunchedEffect(ui.isStreaming, lastAssistant?.status) {
+        val finished = wasStreaming && !ui.isStreaming
+        wasStreaming = ui.isStreaming
+        if (!finished || !autoScrollToAnswer) return@LaunchedEffect
+        val target = messages.indexOfLast { it.id == lastAssistant?.id }
+        if (target < 0) return@LaunchedEffect
+        // Небольшая пауза: последний блок успевает разложиться, и начало не «уезжает».
+        kotlinx.coroutines.delay(120)
+        listState.animateScrollToItem(target)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -400,7 +417,6 @@ fun ChatScreen(
                 models = ui.models,
                 modelsLoading = ui.modelsLoading,
                 isTemporary = ui.isTemporary,
-                userName = ui.userName,
                 onMenuClick = onMenuClick,
                 onModelSelect = onModelSelect,
                 onRefreshModels = onRefreshModels,
@@ -452,7 +468,7 @@ fun ChatScreen(
                     enter = fadeIn(),
                     exit = fadeOut(),
                 ) {
-                    GreetingState(userName = ui.userName, modifier = Modifier.fillMaxSize())
+                    GreetingState(modifier = Modifier.fillMaxSize())
                 }
 
                 androidx.compose.animation.AnimatedVisibility(
@@ -669,7 +685,7 @@ private fun ApiKeyBanner(
 
 /** Пустое состояние: логотип ИИ и приветствие в три строки. */
 @Composable
-private fun GreetingState(userName: String, modifier: Modifier = Modifier) {
+private fun GreetingState(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -680,7 +696,7 @@ private fun GreetingState(userName: String, modifier: Modifier = Modifier) {
         val style = MaterialTheme.typography.displaySmall.copy(
             brush = Brush.linearGradient(listOf(AccentBlue, AccentViolet)),
         )
-        Text(text = "Привет, $userName!", style = style, textAlign = TextAlign.Center)
+        Text(text = "Привет!", style = style, textAlign = TextAlign.Center)
         Text(text = "Что вас", style = style, textAlign = TextAlign.Center)
         Text(text = "интересует?", style = style, textAlign = TextAlign.Center)
     }

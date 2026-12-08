@@ -488,32 +488,8 @@ p.bg-surface-raised.max-w-prose {
   overscroll-behavior: contain;
 }
 
-/* ---------- Компактная шапка: место отдаётся чату ---------- */
-
-/* Рядом с нативной панелью приложения у сайта остаётся только название чата:
-   вторая кнопка меню и кнопки входа уезжают в меню Arena AI. */
-div.grid.min-h-14 {
-  min-height: 0 !important;
-  height: 36px !important;
-  padding: 0 12px !important;
-  gap: 4px !important;
-  background: transparent !important;
-  border: 0 !important;
-}
-
-div.grid.min-h-14 > button[data-perf-target="sidebar_toggle"] {
-  display: none !important;
-}
-
-div.grid.min-h-14 button[data-arena-role="login"],
-div.grid.min-h-14 button[data-arena-role="signup"] {
-  display: none !important;
-}
-
-div.grid.min-h-14 button[data-perf-target="sidebar_toggle"],
-div.grid.min-h-14 button[aria-label="Open sidebar"] {
-  display: none !important;
-}
+/* Нативная строка приложения показывает название чата; отдельный скрипт WebView скрывает
+   дублирующую шапку сайта и работает независимо от включённого оформления Gemini. */
 
 /* ---------- Кнопки поля ввода: касания обрабатываются сайтом ---------- */
 

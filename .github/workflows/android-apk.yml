@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_latest:
+        description: Replace the public latest release with this run's APK
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +25,21 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7
+
+      # Одна и та же подпись между запусками CI: без неё Android не даёт обновить
+      # ранее установленную лабораторную сборку. Ключ и пароли лежат в секретах репозитория.
+      # Постоянная подпись: репозиторный ключ app/arena-debug.p12. Без него Gradle
+      # берёт стандартную debug-подпись, и обновить ранее установленную сборку нельзя.
+      - name: Show signing setup
+        shell: bash
+        run: |
+          if [ -f app/arena-debug.p12 ]; then
+            echo "Постоянная подпись: app/arena-debug.p12 найден."
+            keytool -list -v -keystore app/arena-debug.p12 -storepass android \
+              -alias arena-debug | grep -E "Alias name|Certificate fingerprints|SHA1:|SHA256:" -A1 || true
+          else
+            echo "::warning title=Signing::Постоянного ключа нет — Android не даст обновить ранее установленную сборку."
+          fi
 
       - name: Check Android project files
         shell: bash
@@ -50,40 +71,130 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Build APK
-        run: gradle --no-daemon --stacktrace assembleDebug
+        shell: bash
+        run: |
+          set +e
+          # Номер запуска в versionCode: APK встаёт обновлением, а не отказом из-за старой версии.
+          version_code=$((6 + GITHUB_RUN_NUMBER))
+          gradle --no-daemon --stacktrace -PappVersionCode="$version_code" assembleDebug > build.log 2>&1
+          status=$?
+          echo "--- last lines of the build log ---"
+          tail -80 build.log
+          if ((status != 0)); then
+            {
+              echo "### Gradle build failed (exit $status)"
+              echo '```'
+              grep -E "^e: |error:|^FAILURE:|What went wrong|Caused by:|> Task .* FAILED" build.log | head -80
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            # Заметные ошибки — ещё и аннотацией: их видно через API даже без логов.
+            { grep -E "^e: |error:|What went wrong|A problem occurred|Caused by|Could not|Unresolved" build.log || true; } \
+              | head -30 | while IFS= read -r line; do
+                printf '::error title=Build error::%s\n' "${line//\%/%25}"
+              done
+            tail -40 build.log | while IFS= read -r line; do
+              printf '::notice title=Log tail::%s\n' "${line//\%/%25}"
+            done
+            exit "$status"
+          fi
 
-      - name: Prepare downloadable APK
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon --stacktrace testDebugUnitTest > tests.log 2>&1
+          status=$?
+          echo "--- last lines of the test log ---"
+          tail -40 tests.log
+          if ((status != 0)); then
+            {
+              echo "### Unit tests failed (exit $status)"
+              echo '```'
+              grep -E "^e: |FAILED|tests completed|What went wrong" tests.log | head -60
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            { grep -E "^e: |FAILED" tests.log || true; } | head -20 | while IFS= read -r line; do
+              printf '::error title=Test error::%s\n' "${line//\%/%25}"
+            done
+            exit "$status"
+          fi
+
+      - name: Build lab APK
+        shell: bash
+        run: |
+          set +e
+          version_code=$((6 + GITHUB_RUN_NUMBER))
+          gradle --no-daemon --stacktrace -PappVersionCode="$version_code" assembleLab > lab.log 2>&1
+          status=$?
+          echo "--- last lines of the lab build log ---"
+          tail -40 lab.log
+          if ((status != 0)); then
+            {
+              echo "### Lab build failed (exit $status)"
+              echo '```'
+              grep -E "^e: |error:|What went wrong|Caused by:" lab.log | head -40
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            { grep -E "^e: |error:" lab.log || true; } | head -20 | while IFS= read -r line; do
+              printf '::error title=Lab build error::%s\n' "${line//\%/%25}"
+            done
+            exit "$status"
+          fi
+
+      # Проверяем, что lab-сборка подписана постоянным ключом, а не отладочным:
+      # от этого зависит, встанет ли следующая сборка обновлением поверх предыдущей.
+      - name: Verify lab APK signature
+        shell: bash
+        run: |
+          apk=$(ls app/build/outputs/apk/lab/*.apk | head -1)
+          echo "APK: $apk"
+          "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "$apk" \
+            | grep -E "Verified using|Signer #1 certificate SHA-256" || true
+          fp=$("$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "$apk" \
+            | grep -oE "certificate SHA-256 digest: [0-9a-f]+" | head -1 | awk '{print $NF}')
+          echo "SHA-256 подписи: $fp"
+          if [ "$fp" != "98d85db93116373b9ffc8b0549c5f0387ec5018453efa69d49154a8697b90037" ]; then
+            echo "::error title=Signing::lab APK подписан не постоянным ключом ($fp) — обновление поверх не встанет."
+            exit 1
+          fi
+
+      - name: Prepare downloadable APKs
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t apks < <(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print)
-          if ((${#apks[@]} != 1)); then
-            echo "::error title=APK output missing::Expected one debug APK, found ${#apks[@]}"
+          mapfile -t debugApks < <(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print)
+          mapfile -t labApks < <(find app/build/outputs/apk/lab -maxdepth 1 -type f -name '*.apk' -print)
+          if ((${#debugApks[@]} != 1 || ${#labApks[@]} != 1)); then
+            echo "::error title=APK output missing::Expected one debug and one lab APK, found ${#debugApks[@]} and ${#labApks[@]}"
             exit 1
           fi
           mkdir -p dist
-          cp "${apks[0]}" dist/ArenaAI.apk
+          # Основной файл — лаборатория: ставится рядом со стабильной версией.
+          cp "${labApks[0]}" dist/ArenaAI-Lab.apk
+          cp "${debugApks[0]}" dist/ArenaAI-debug.apk
 
-      - name: Save APK as workflow artifact
+      - name: Save APKs as workflow artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ArenaAI-debug-${{ github.sha }}
-          path: dist/ArenaAI.apk
+          name: ArenaAI-lab-${{ github.sha }}
+          path: |
+            dist/ArenaAI-Lab.apk
+            dist/ArenaAI-debug.apk
           if-no-files-found: error
           retention-days: 90
 
   publish-latest:
     name: Publish latest APK
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.publish_latest)
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download built APK
+      - name: Download built APKs
         uses: actions/download-artifact@v8
         with:
-          name: ArenaAI-debug-${{ github.sha }}
+          name: ArenaAI-lab-${{ github.sha }}
           path: dist
 
       - name: Update latest GitHub Release
@@ -93,11 +204,75 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Arena AI — последняя сборка
           body: |
-            APK автоматически собран GitHub Actions из ветки `main`.
+            APK автоматически собран GitHub Actions из ветки `${{ github.ref_name }}`.
 
             Коммит: `${{ github.sha }}`
 
-            Это debug-сборка для установки на Android.
-          files: dist/ArenaAI.apk
+            - **ArenaAI-Lab.apk** — лабораторная сборка (`ai.arena.app.lab`, «Arena AI Lab»).
+              Ставится **рядом** со стабильной версией и не обновляет её.
+            - **ArenaAI-debug.apk** — отладочная сборка (`ai.arena.app.debug`).
+          files: |
+            dist/ArenaAI-Lab.apk
+            dist/ArenaAI-debug.apk
           overwrite_files: true
           make_latest: true
+
+      - name: Point latest tag to published commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          gh api --method PATCH "repos/${GH_REPO}/git/refs/tags/latest" \
+            --field sha="${RELEASE_COMMIT}" \
+            --field force=true >/dev/null
+
+  # Лаборатория: постоянная ссылка на свежий APK для тестов. Отдельный pre-release
+  # `lab-latest`, чтобы не трогать релиз «последняя сборка» и стабильную версию.
+  publish-lab:
+    name: Publish lab APK
+    needs: build
+    if: github.ref == 'refs/heads/arena/734292bf-arenaai' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built APKs
+        uses: actions/download-artifact@v8
+        with:
+          name: ArenaAI-lab-${{ github.sha }}
+          path: dist
+
+      - name: Update lab GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: lab-latest
+          target_commitish: ${{ github.sha }}
+          name: Arena AI Lab — тестовая сборка
+          prerelease: true
+          body: |
+            Тестовая сборка из ветки `${{ github.ref_name }}`.
+
+            Коммит: `${{ github.sha }}`
+
+            Это **не** обновление стабильной версии: приложение ставится отдельно
+            (`ai.arena.app.lab`, «Arena AI Lab») и не заменяет установленную Arena AI.
+
+            **ArenaAI-Lab.apk** — ставить этот файл.
+          files: dist/ArenaAI-Lab.apk
+          overwrite_files: true
+          make_latest: false
+
+      - name: Point lab tag to published commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          # Первый запуск создаёт тег, следующие — переставляют на свежий коммит.
+          gh api --method PATCH "repos/${GH_REPO}/git/refs/tags/lab-latest" \
+            --field sha="${RELEASE_COMMIT}" \
+            --field force=true >/dev/null 2>&1 \
+            || gh api --method POST "repos/${GH_REPO}/git/refs" \
+                 --field ref="refs/tags/lab-latest" \
+                 --field sha="${RELEASE_COMMIT}" >/dev/null

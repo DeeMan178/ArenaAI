@@ -52,8 +52,6 @@ data class AppSettings(
     val maxTokens: Int = 4096,
     val streaming: Boolean = true,
     val historyLimit: Int = 40,
-    val userName: String = "Дмитрий",
-    val planBadge: String = "PRO",
     val sendWithEnter: Boolean = true,
     val speakResponses: Boolean = false,
     /** Переводить интерфейс сайта Arena AI на русский внутри приложения. */
@@ -64,6 +62,10 @@ data class AppSettings(
     val siteGeminiSkin: Boolean = true,
     /** Показывать в меню разделы, которые работают через API-ключ. */
     val showApiSections: Boolean = false,
+    /** После ответа модели перематывать экран к началу ответа (режим чата). */
+    val autoScrollToAnswer: Boolean = true,
+    /** В режиме «агент» держать экран у последнего сообщения, пока агент работает. */
+    val followAgentOutput: Boolean = true,
 ) {
     val activeConfig: ProviderConfig
         get() = providers[activeProvider] ?: defaultProviders().getValue(activeProvider)

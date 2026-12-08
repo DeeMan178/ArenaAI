@@ -14,6 +14,10 @@ const val ARENA_SITE_URL = "https://arena.ai/chat"
  * выполняется в настоящем браузере, поэтому Google и почта работают без ограничений,
  * а сессия сохраняется между запусками.
  */
+/**
+ * Открывает ссылку в браузере, выбранном пользователем по умолчанию (Яндекс, Chrome и т.п.).
+ * Custom Tabs подставляют именно его; если их не поддерживает ни один браузер — обычный ACTION_VIEW.
+ */
 fun openUrl(context: Context, url: String) {
     val uri = Uri.parse(url)
     val colors = CustomTabColorSchemeParams.Builder()
@@ -26,14 +30,21 @@ fun openUrl(context: Context, url: String) {
         .setUrlBarHidingEnabled(true)
         .build()
     customTabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { customTabs.launchUrl(context, uri) }
-        .onFailure {
-            runCatching {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }
+    val opened = runCatching { customTabs.launchUrl(context, uri) }.isSuccess
+    if (opened) return
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }.onFailure {
+        // Совсем без браузера: показываем системный выбор приложения.
+        runCatching {
+            context.startActivity(
+                Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "Открыть ссылку")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
         }
+    }
 }
 
 fun openArenaSite(context: Context) = openUrl(context, ARENA_SITE_URL)

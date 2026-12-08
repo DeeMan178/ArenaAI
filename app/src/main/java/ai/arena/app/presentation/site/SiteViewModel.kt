@@ -42,12 +42,19 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -65,14 +72,29 @@ private data class SiteOptions(
     val geminiSkin: Boolean,
 )
 
+/** Чат на сайте Arena AI: название и ссылка внутри сайта. */
+data class SiteChat(
+    val title: String,
+    val href: String,
+)
+
 data class SiteUiState(
     val url: String = SiteRoutes.CHAT,
+    val chatTitle: String = "Новый чат",
     val loading: Boolean = true,
     /** Первая загрузка — показываем полноэкранную заставку, дальше только полоску прогресса. */
     val firstLoad: Boolean = true,
     val progress: Int = 0,
     val error: Boolean = false,
     val canGoBack: Boolean = false,
+    /** В шапке текущей страницы есть кнопка рабочей области Arena. */
+    val workspaceAvailable: Boolean = false,
+    /** Список чатов с сайта (из его боковой панели) для быстрого переключения. */
+    val siteChats: List<SiteChat> = emptyList(),
+    /** Внизу страницы есть непрочитанное — показываем стрелку «вниз». */
+    val canScrollDown: Boolean = false,
+    /** Выше есть что смотреть — показываем стрелку «вверх». */
+    val canScrollUp: Boolean = false,
     /** Google отказал во входе из встроенного браузера. */
     val googleBlocked: Boolean = false,
     val notice: String? = null,
@@ -96,6 +118,14 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private val _popupView = MutableStateFlow<WebView?>(null)
     val popupView: StateFlow<WebView?> = _popupView.asStateFlow()
 
+    /** Окно сайта не загрузилось: показываем причину и выход в браузер. */
+    private val _popupError = MutableStateFlow<String?>(null)
+    val popupError: StateFlow<String?> = _popupError.asStateFlow()
+
+    /** Адрес окна: по нему открываем страницу в обычном браузере, если WebView её не тянет. */
+    private val _popupUrl = MutableStateFlow("")
+    val popupUrl: StateFlow<String> = _popupUrl.asStateFlow()
+
     private val _diagnostics = MutableStateFlow("")
     /** Текст пункта «Проверка сайта». */
     val diagnostics: StateFlow<String> = _diagnostics.asStateFlow()
@@ -105,13 +135,22 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private var defaultUserAgent: String? = null
     private var translatorScript: String? = null
     private var skinScript: String? = null
+    private var chatTitleScript: String? = null
     private var startScript: ScriptHandler? = null
     private var bridgeAttached = false
-    private var blobBridge: BlobDownloadBridge? = null
+    private var androidBridge: ArenaAndroidBridge? = null
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermission: PermissionRequest? = null
     private val diagnosticsLog = StringBuilder()
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    /** Автоскролл к началу ответа включён в настройках приложения. */
+    private var autoScrollToAnswer = true
+    /** Держать экран у конца в режиме «агент»: агент пишет много и подряд. */
+    private var followAgentOutput = true
+
+    /** Опрос состояния прокрутки, пока экран сайта виден. */
+    private var scrollWatcher: CoroutineScope? = null
 
     /** Настройки сайта; null — ещё не прочитаны. */
     private var options: SiteOptions? = null
@@ -148,6 +187,21 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                     }
                 }
         }
+        observeBehavior()
+    }
+
+    /** Настройки поведения страницы: автоскролл к ответу и режим «агент». */
+    private fun observeBehavior() {
+        launchSafely {
+            // Настройка автоскролла применяется при следующей загрузке страницы.
+            settingsRepository.settings
+                .map { it.autoScrollToAnswer to it.followAgentOutput }
+                .distinctUntilChanged()
+                .collect { (toAnswer, followAgent) ->
+                    autoScrollToAnswer = toAnswer
+                    followAgentOutput = followAgent
+                }
+        }
     }
 
     /** Создаёт WebView один раз; повторные вызовы возвращают тот же экземпляр. */
@@ -181,10 +235,75 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         return view
     }
 
+    /** Переход на чат сайта по ссылке из его боковой панели. */
+    fun openSiteChat(chat: SiteChat) {
+        SiteInfoParser.absoluteUrl(chat.href)?.let(::open)
+    }
+
+    /** Перемотка к началу ответа; повторные вызовы поднимают на ответ выше. */
+    fun scrollToAnswerStart() {
+        val view = webView ?: return
+        view.evaluateJavascript(
+            "window.__arenaScrollToAnswer ? String(window.__arenaScrollToAnswer()) : 'nostart'",
+        ) { _ ->
+            // В начале чата подъём невозможен — просто ничего не происходит, без уведомлений.
+        }
+    }
+
+    /** Вниз к концу чата — как кнопка сайта: доводит до самого низа. */
+    fun scrollToEnd() {
+        val view = webView ?: return
+        view.evaluateJavascript(
+            "window.__arenaScrollToEnd ? String(window.__arenaScrollToEnd()) : 'false'",
+        ) { _ ->
+            // Сайт дописывает блоки после команды — пересчитываем состояние чуть позже.
+            view.postDelayed({ refreshScrollState() }, 250)
+            view.postDelayed({ refreshScrollState() }, 650)
+        }
+    }
+
+    /**
+     * Пересчитать состояние стрелок. Пока экран виден, приложение раз в секунду спрашивает
+     * страницу, куда можно листать: это надёжнее JS-моста, который сайт иногда пересоздаёт.
+     */
+    fun refreshScrollState() {
+        val view = webView ?: return
+        view.evaluateJavascript(SCROLL_STATE_JS) { result ->
+            val json = decodeJsString(result)
+            if (json.isBlank()) return@evaluateJavascript
+            runCatching {
+                val state = JSONObject(json)
+                setScrollState(
+                    canScrollDown = state.optBoolean("down", false),
+                    canScrollUp = state.optBoolean("up", false),
+                )
+            }
+        }
+    }
+
+    /** Экран показан: включаем опрос состояния стрелок. */
+    fun startScrollWatcher() {
+        if (scrollWatcher != null) return
+        scrollWatcher = CoroutineScope(SupervisorJob() + Dispatchers.Main).apply {
+            launch {
+                while (isActive) {
+                    refreshScrollState()
+                    delay(SCROLL_POLL_MS)
+                }
+            }
+        }
+    }
+
+    /** Экран скрыт: опрос останавливаем, чтобы не тратить батарею. */
+    fun stopScrollWatcher() {
+        scrollWatcher?.cancel()
+        scrollWatcher = null
+    }
+
     // ---------- Действия экрана ----------
 
     fun open(url: String) {
-        _ui.update { it.copy(url = url) }
+        _ui.update { it.copy(url = url, chatTitle = defaultChatTitle(url), workspaceAvailable = false) }
         val view = webView ?: return
         if (loaded) view.loadUrl(url)
     }
@@ -209,6 +328,27 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     fun reload() {
         _ui.update { it.copy(error = false, loading = true) }
         webView?.reload()
+    }
+
+    /** Открывает штатное действие переименования активного чата на сайте Arena. */
+    fun openChatRename() {
+        runHeaderAction("openRename", "Не удалось открыть переименование чата Arena")
+    }
+
+    /**
+     * Удаление текущего чата — штатным действием сайта. Если его не нашлось, показываем
+     * пользователю, что удалить можно через меню сайта, а не молча ничего не делаем.
+     */
+    fun deleteCurrentChat() {
+        runHeaderAction(
+            "deleteChat",
+            "Не удалось удалить чат: откройте меню сайта слева и удалите его там",
+        )
+    }
+
+    /** Открывает штатную рабочую область Arena с файлами, если она доступна на странице. */
+    fun openWorkspace() {
+        runHeaderAction("openWorkspace", "Рабочая область Arena на этой странице не найдена")
     }
 
     fun goBack() {
@@ -252,7 +392,12 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             }
         }
         _ui.update {
-            it.copy(url = SiteRoutes.CHAT, canGoBack = false, notice = "Вы вышли из аккаунта на сайте")
+            it.copy(
+                url = SiteRoutes.CHAT,
+                canGoBack = false,
+                workspaceAvailable = false,
+                notice = "Вы вышли из аккаунта на сайте",
+            )
         }
     }
 
@@ -288,6 +433,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     fun closePopup() {
         val child = _popupView.value ?: return
         _popupView.value = null
+        _popupError.value = null
         // Страница вызывает window.close() из колбэка самого окна — уничтожаем его после колбэка.
         Handler(Looper.getMainLooper()).post {
             (child.parent as? ViewGroup)?.removeView(child)
@@ -307,6 +453,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             view.destroy()
         }
         webView = null
+        stopScrollWatcher()
         super.onCleared()
     }
 
@@ -354,7 +501,16 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             updateBridge(view, url)
-            _ui.update { it.copy(url = url, loading = true, progress = 0, error = false) }
+            _ui.update {
+                it.copy(
+                    url = url,
+                    chatTitle = defaultChatTitle(url),
+                    workspaceAvailable = false,
+                    loading = true,
+                    progress = 0,
+                    error = false,
+                )
+            }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
@@ -367,7 +523,10 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
                     canGoBack = view.canGoBack(),
                 )
             }
-            if (isArenaHost(url)) injectScripts(view)
+            if (isArenaHost(url)) {
+                injectScripts(view)
+                view.evaluateJavascript(arenaReadyJs(autoScrollToAnswer, followAgentOutput), null)
+            }
             if (isGoogleHost(url)) checkGoogleBlock(view, url)
         }
 
@@ -396,11 +555,22 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-            _ui.update { it.copy(url = url, canGoBack = view.canGoBack()) }
+            _ui.update {
+                it.copy(
+                    url = url,
+                    chatTitle = if (it.url == url) it.chatTitle else defaultChatTitle(url),
+                    workspaceAvailable = if (it.url == url) it.workspaceAvailable else false,
+                    canGoBack = view.canGoBack(),
+                )
+            }
         }
     }
 
     private fun siteChromeClient(appContext: Context) = object : WebChromeClient() {
+
+        override fun onReceivedTitle(view: WebView, title: String) {
+            setPageTitle(title)
+        }
 
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             _ui.update { it.copy(progress = newProgress, loading = newProgress < 100) }
@@ -450,6 +620,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             val child = WebView(view.context)
             configure(child)
             child.settings.userAgentString = view.settings.userAgentString
+            // Окно сайта (скачать APK, подключить коннектор) тоже умеет скачивать файлы:
+            // без этого клик по ссылке оставлял пустой чёрный экран.
+            child.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                onDownload(appContext, url, contentDisposition, mimeType)
+            }
             child.webViewClient = popupClient(appContext)
             child.webChromeClient = object : WebChromeClient() {
                 override fun onCloseWindow(window: WebView) = closePopup()
@@ -459,6 +634,8 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             transport.webView = child
             resultMsg.sendToTarget()
             closePopup()
+            _popupError.value = null
+            _popupUrl.value = ""
             _popupView.value = child
             return true
         }
@@ -494,8 +671,44 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             return true
         }
 
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            rememberPopupUrl(url)
+            _popupError.value = null
+            // Google, Apple и Microsoft не пускают вход во встроенное окно: страница либо
+            // пустая, либо «браузер не поддерживается». Не ждём ошибки — предлагаем браузер.
+            if (isLoginHost(url)) {
+                _popupError.value =
+                    "Вход в аккаунт не работает во встроенном окне. Откройте подключение в браузере."
+            }
+        }
+
+        /** Сайт часто открывает about:blank и грузит содержимое внутри — запоминаем реальный адрес. */
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            rememberPopupUrl(url)
+        }
+
         override fun onPageFinished(view: WebView, url: String) {
+            rememberPopupUrl(url)
             if (isGoogleHost(url)) checkGoogleBlock(view, url)
+            // Пустая страница вместо коннектора — почти всегда отказ «браузер не поддерживается».
+            view.evaluateJavascript(
+                "(function(){var b=document.body;return b?((b.innerText||'').trim().length<40" +
+                    "&&!document.querySelector('iframe,video,canvas')):true;})()",
+            ) { empty ->
+                if (empty == "true") {
+                    _popupError.value =
+                        "Окно открылось пустым — страница не поддерживает встроенный браузер."
+                }
+            }
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            if (!request.isForMainFrame) return
+            _popupError.value = "Окно не загрузилось: ${error.description}"
         }
 
         override fun onReceivedHttpError(
@@ -503,10 +716,27 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             request: WebResourceRequest,
             errorResponse: WebResourceResponse,
         ) {
-            if (request.isForMainFrame && errorResponse.statusCode == 403 && isGoogleHost(request.url.toString())) {
+            if (!request.isForMainFrame) return
+            if (errorResponse.statusCode == 403 && isGoogleHost(request.url.toString())) {
                 _ui.update { it.copy(googleBlocked = true) }
+                _popupError.value = "Google не пускает встроенный браузер — войдите в обычном браузере"
+            } else {
+                _popupError.value = "Окно не открылось: сервер ответил ${errorResponse.statusCode}"
             }
         }
+    }
+
+    /** Открыть окно сайта в обычном браузере: запасной путь для коннекторов. */
+    fun openPopupInBrowser() {
+        val url = _popupUrl.value
+        if (url.isBlank()) {
+            notify("Страница ещё не загрузилась")
+            return
+        }
+        val context = webView?.context ?: return
+        closePopup()
+        notify("Открываю в браузере")
+        runCatching { openUrl(context, url) }
     }
 
     private fun updateBridge(view: WebView, url: String) {
@@ -514,19 +744,113 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         if (wanted == bridgeAttached) return
         bridgeAttached = wanted
         if (wanted) {
-            val bridge = blobBridge
-                ?: BlobDownloadBridge(view.context.applicationContext, ::notify, ::recordDiagnostic)
-                    .also { blobBridge = it }
+            val bridge = androidBridge
+                ?: ArenaAndroidBridge(
+                    context = view.context.applicationContext,
+                    onMessage = ::notify,
+                    onDiagnostic = ::recordDiagnostic,
+                    onChatTitle = ::setChatTitle,
+                    onWorkspaceAvailable = ::setWorkspaceAvailable,
+                    onChats = { raw -> _ui.update { it.copy(siteChats = SiteInfoParser.parseChats(raw)) } },
+                    onScrollState = ::setScrollState,
+                ).also { androidBridge = it }
             view.addJavascriptInterface(bridge, BRIDGE_NAME)
         } else {
             view.removeJavascriptInterface(BRIDGE_NAME)
         }
     }
 
+    private fun runHeaderAction(action: String, unavailableMessage: String) {
+        val view = webView
+        if (view == null) {
+            notify(unavailableMessage)
+            return
+        }
+        val quotedAction = JSONObject.quote(action)
+        val script = """
+            (function () {
+              var actions = window.__arenaNativeChatHeaderActions;
+              if (!actions || typeof actions[$quotedAction] !== 'function') return false;
+              return !!actions[$quotedAction]();
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(script) { result ->
+            if (result?.trim() != "true") notify(unavailableMessage)
+        }
+    }
+
+    private fun setScrollState(canScrollDown: Boolean, canScrollUp: Boolean) {
+        _ui.update { state ->
+            if (state.canScrollDown == canScrollDown && state.canScrollUp == canScrollUp) {
+                state
+            } else {
+                state.copy(canScrollDown = canScrollDown, canScrollUp = canScrollUp)
+            }
+        }
+    }
+
+    private fun setWorkspaceAvailable(available: Boolean) {
+        _ui.update { state ->
+            if (state.workspaceAvailable == available) state else state.copy(workspaceAvailable = available)
+        }
+    }
+
+    private fun setChatTitle(title: String) {
+        val normalized = normalizePageTitle(title)
+        _ui.update { state ->
+            val nextTitle = normalized.ifBlank { defaultChatTitle(state.url) }
+            if (state.chatTitle == nextTitle) state else state.copy(chatTitle = nextTitle)
+        }
+    }
+
+    private fun setPageTitle(title: String) {
+        val normalized = normalizePageTitle(title)
+        if (normalized.isBlank()) return
+        _ui.update { state ->
+            if (state.chatTitle != defaultChatTitle(state.url) || state.chatTitle == normalized) {
+                state
+            } else {
+                state.copy(chatTitle = normalized)
+            }
+        }
+    }
+
+    private fun defaultChatTitle(url: String): String {
+        val path = SiteRoutes.pathOf(url)
+        return if (path == "/chat" || path.startsWith("/chat/")) "Новый чат" else ""
+    }
+
+    private fun normalizePageTitle(value: String): String {
+        var title = value.replace(Regex("\\s+"), " ").trim()
+        val brand = "Arena AI"
+        if (title.equals(brand, ignoreCase = true)) return ""
+        if (title.endsWith(brand, ignoreCase = true)) {
+            title = title.dropLast(brand.length).trimEnd(' ', ':', '|', '-', '—', '–')
+        }
+        if (title.startsWith(brand, ignoreCase = true)) {
+            title = title.drop(brand.length).trimStart(' ', ':', '|', '-', '—', '–')
+        }
+        if (title.equals("New chat", ignoreCase = true)) return "Новый чат"
+        return title.take(120)
+    }
+
+    /** Открыть страницу входа в системном браузере: во встроенном окне её блокируют. */
+    fun openLoginInBrowser(url: String) {
+        val context = webView?.context ?: return
+        openUrl(context, url)
+        closePopup()
+        notify("Открываю в браузере")
+    }
+
     private fun notify(message: String) = _ui.update { it.copy(notice = message) }
 
     private fun recordDiagnostic(kind: String, detail: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        // Название и список чатов меняются часто — журнал «Проверки сайта» ими не засоряем.
+        if (kind == "title") {
+            _ui.update { it.copy(chatTitle = detail.trim().take(120)) }
+            return
+        }
         synchronized(diagnosticsLog) {
             if (diagnosticsLog.length > 4000) diagnosticsLog.setLength(0)
             val line = "$time $kind: ${detail.take(200)}"
@@ -550,16 +874,25 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             return
         }
         _diagnostics.value = "Собираю сведения…"
-        view.evaluateJavascript(INFO_JS) { result ->
-            val info = decodeJsString(result)
-            _diagnostics.value = buildString {
-                append(info.ifBlank { "Скрипт оформления не ответил." })
-                append("\n\nВерсия Android: ").append(Build.VERSION.RELEASE)
-                append(", WebView: ").append(webViewVersion(view))
-                append("\nАдрес: ").append(_ui.value.url)
-                val log = synchronized(diagnosticsLog) { diagnosticsLog.toString() }
-                if (log.isNotBlank()) {
-                    append("\n\nЖурнал:\n").append(log.trim().lines().takeLast(12).joinToString("\n"))
+        // Второй отчёт — навигация: сколько сообщений нашлось и куда можно листать.
+        view.evaluateJavascript("window.__arenaScrollInfo ? window.__arenaScrollInfo() : ''") { scrollRaw ->
+            val scrollInfo = decodeJsString(scrollRaw)
+            view.evaluateJavascript(INFO_JS) { result ->
+                val info = decodeJsString(result)
+                _diagnostics.value = buildString {
+                    append(info.ifBlank { "Скрипт оформления не ответил." })
+                    if (scrollInfo.isNotBlank()) {
+                        append("\n\nНавигация: ").append(scrollInfo)
+                            .append("\nСтрелки: вниз=").append(_ui.value.canScrollDown)
+                            .append(", вверх=").append(_ui.value.canScrollUp)
+                    }
+                    append("\n\nВерсия Android: ").append(Build.VERSION.RELEASE)
+                    append(", WebView: ").append(webViewVersion(view))
+                    append("\nАдрес: ").append(_ui.value.url)
+                    val log = synchronized(diagnosticsLog) { diagnosticsLog.toString() }
+                    if (log.isNotBlank()) {
+                        append("\n\nЖурнал:\n").append(log.trim().lines().takeLast(12).joinToString("\n"))
+                    }
                 }
             }
         }
@@ -590,6 +923,11 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private fun skinSource(view: WebView): String =
         skinScript ?: SiteSkin.script(view.context.assets).also { skinScript = it }
 
+    /** Скрипт нативной шапки: заголовок чата, доступность файлов, переименование и рабочая область. */
+    private fun chatTitleSource(view: WebView): String =
+        chatTitleScript ?: view.context.assets.open("arena_chat_title.js").bufferedReader().use { it.readText() }
+            .also { chatTitleScript = it }
+
     /**
      * Скрипты, которые выполняются в самом начале загрузки страницы: оформление Gemini
      * и перевод на русский. Там, где такая возможность WebView недоступна, они выполняются
@@ -616,6 +954,7 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private fun injectScripts(view: WebView) {
         if (skinEnabled) view.evaluateJavascript(skinSource(view), null)
         injectTranslator(view)
+        view.evaluateJavascript(chatTitleSource(view), null)
     }
 
     private fun injectTranslator(view: WebView) {
@@ -657,6 +996,23 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
     private fun isArenaHost(url: String): Boolean {
         val host = Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return false
         return host == "arena.ai" || host.endsWith(".arena.ai")
+    }
+
+    /** Страницы входа, которые запрещают встроенные браузеры. */
+    /** В адресе окна держим последний настоящий http(s)-адрес, а не about:blank. */
+    private fun rememberPopupUrl(url: String) {
+        val start = url.substringBefore(':').lowercase(Locale.ROOT)
+        if (start == "http" || start == "https") _popupUrl.value = url
+    }
+
+    private fun isLoginHost(url: String): Boolean {
+        val host = Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return false
+        return host == "accounts.google.com" ||
+            host.endsWith(".accounts.google.com") ||
+            host == "accounts.youtube.com" ||
+            host == "appleid.apple.com" ||
+            host == "login.microsoftonline.com" ||
+            host == "login.live.com"
     }
 
     private fun isGoogleHost(url: String): Boolean {
@@ -712,11 +1068,15 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
         view.evaluateJavascript(script, null)
     }
 
-    /** Мост для скачивания blob-файлов; страница вызывает его методами `ArenaAndroid.*`. */
-    private class BlobDownloadBridge(
+    /** Мост страницы Arena AI для загрузок, диагностики и названия активного чата. */
+    private class ArenaAndroidBridge(
         private val context: Context,
         private val onMessage: (String) -> Unit,
         private val onDiagnostic: (String, String) -> Unit,
+        private val onChatTitle: (String) -> Unit,
+        private val onWorkspaceAvailable: (Boolean) -> Unit,
+        private val onChats: (String) -> Unit,
+        private val onScrollState: (Boolean, Boolean) -> Unit,
     ) {
         private var name = "arena-file"
         private var mime = "application/octet-stream"
@@ -771,6 +1131,26 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             onDiagnostic(kind, detail)
         }
 
+        /** Заголовок открытого чата для нативной верхней панели. */
+        @JavascriptInterface
+        fun setChatTitle(title: String) = onChatTitle(title)
+
+        /** Показывать кнопку рабочей области только там, где её предоставляет сайт. */
+        @JavascriptInterface
+        fun setWorkspaceAvailable(available: Boolean) = onWorkspaceAvailable(available)
+
+        /** Список чатов сайта: JSON длиннее лимита журнала, поэтому идёт отдельным методом. */
+        @JavascriptInterface
+        fun chats(json: String) {
+            if (json.isBlank()) return
+            onChats(json)
+        }
+
+        /** Есть ли куда листать вниз и вверх: от этого зависят плавающие стрелки. */
+        @JavascriptInterface
+        fun setScrollState(canScrollDown: Boolean, canScrollUp: Boolean) =
+            onScrollState(canScrollDown, canScrollUp)
+
         private fun fail() {
             reset()
             onMessage("Не удалось скачать файл. Откройте сайт в браузере")
@@ -791,6 +1171,13 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
 
         val WEB_SCHEMES = setOf("http", "https", "blob", "data", "about", "javascript")
 
+        /** Как часто спрашиваем страницу о состоянии прокрутки. */
+        const val SCROLL_POLL_MS = 900L
+
+        /** Состояние стрелок: страница отдаёт JSON, читаем его без JS-моста. */
+        const val SCROLL_STATE_JS =
+            "(function(){try{return window.__arenaScrollState?window.__arenaScrollState():'';}catch(e){return '';}})()"
+
         /** Коды сетевых ошибок WebView; остальные (например, отмена загрузки) не показываем. */
         val NETWORK_ERRORS = setOf(
             WebViewClient.ERROR_HOST_LOOKUP,
@@ -801,6 +1188,19 @@ class SiteViewModel(private val settingsRepository: SettingsRepository) : ViewMo
             WebViewClient.ERROR_AUTHENTICATION,
             WebViewClient.ERROR_FAILED_SSL_HANDSHAKE,
         )
+
+        /**
+         * Выполняется после загрузки страницы Arena AI: после перехода в другой чат сторожи
+         * автоскролла начинают с чистого листа, а автоскролл включается по настройке.
+         */
+        fun arenaReadyJs(autoScroll: Boolean, followAgent: Boolean = true): String = """
+            (function () {
+              if (typeof window.__arenaResetAutoScroll === 'function') window.__arenaResetAutoScroll();
+              window.__arenaAutoScroll = $autoScroll;
+              window.__arenaFollowAgent = $followAgent;
+              return true;
+            })();
+        """.trimIndent()
 
         /** Нажатие на кнопку меню сайта: открывает его боковую панель с историей чатов. */
         val OPEN_SIDEBAR_JS = """
