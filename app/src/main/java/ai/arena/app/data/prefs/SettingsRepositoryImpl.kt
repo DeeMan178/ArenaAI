@@ -63,10 +63,32 @@ class SettingsRepositoryImpl(
         }
     }
 
-    private fun decode(raw: String?): AppSettings = raw
-        ?.takeIf { it.isNotBlank() }
-        ?.let { runCatching { json.decodeFromString<AppSettings>(it) }.getOrNull() }
-        ?: AppSettings()
+    private fun decode(raw: String?): AppSettings {
+        val text = raw?.takeIf { it.isNotBlank() } ?: return AppSettings()
+        runCatching { json.decodeFromString<AppSettings>(text) }.getOrNull()?.let { return it }
+        // Старые настройки могут не знать нового поля (например, режима работы). Если из-за
+        // этого разбор не удался, поле подставляется значением по умолчанию — так ключи
+        // провайдеров и параметры генерации пользователя не теряются.
+        return runCatching {
+            val patched = withDefaultWorkMode(text)
+            json.decodeFromString<AppSettings>(patched)
+        }.getOrNull() ?: AppSettings()
+    }
+
+    /** Подставляет `workMode` в сохранённый JSON, если его там нет. */
+    private fun withDefaultWorkMode(raw: String): String {
+        if (raw.contains("\"workMode\"")) return raw
+        val marker = "\"showApiSections\""
+        val fallback = "\"workMode\":\"SITE\""
+        return if (raw.contains(marker)) {
+            raw.replaceFirst(marker, fallback + "," + marker)
+        } else {
+            raw.trimEnd().let { text ->
+                if (text.endsWith("}")) text.dropLast(1).trimEnd(' ', ',') + ",\"" + "workMode\":\"SITE\"}"
+                else text
+            }
+        }
+    }
 
     private companion object {
         val KEY_SETTINGS = stringPreferencesKey("settings_json")
