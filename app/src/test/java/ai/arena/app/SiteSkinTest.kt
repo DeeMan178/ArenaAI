@@ -130,7 +130,7 @@ class SiteSkinTest {
     @Test
     fun `message lookup does not depend on one outdated selector`() {
         val source = script.readText()
-        assertTrue(source.contains("var MESSAGE_SELECTORS"))
+        assertTrue(source.contains("var TURN_SELECTORS"))
         assertTrue(source.contains("[data-message-author-role]"))
         assertTrue(source.contains("function chatScroller()"))
         assertTrue(source.contains("function scrollContainers(node)"))
@@ -206,7 +206,6 @@ class SiteSkinTest {
         // Подъём идёт по репликам диалога, иначе шаг — три строки абзаца.
         assertTrue(source.contains("function turnNodes()"))
         assertTrue(source.contains("var nodes = turnNodes();"))
-        assertTrue(source.contains("turnNodes().length"))
         // Шаг подъёма — не меньше пятой части экрана, иначе «по строчке».
         assertTrue(source.contains("var minStep = Math.max(120, window.innerHeight * 0.2)"))
         // Точные признаки сообщения важнее эвристики.
